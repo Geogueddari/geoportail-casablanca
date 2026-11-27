@@ -498,7 +498,7 @@ function setupUi() {
   document.querySelectorAll('.rail-btn[data-rail-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.railTool)));
   $('#zoomIn').addEventListener('click', () => map.zoomIn());
   $('#zoomOut').addEventListener('click', () => map.zoomOut());
-  $('#home').addEventListener('click', () => state.boundaryLayer ? map.flyToBounds(state.boundaryLayer.getBounds(), { padding: [30, 30], duration: 0.8 }) : map.flyTo(HOME.center, HOME.zoom, { duration: 0.8 }));
+  $('#home').addEventListener('click', () => state.boundaryLayer ? map.flyToBounds(state.boundaryLayer.getBounds(), { ...fitPad(), duration: 0.8 }) : map.flyTo(HOME.center, HOME.zoom, { duration: 0.8 }));
   $('#locate').addEventListener('click', () => map.locate({ setView: true, maxZoom: 16 }));
   $('#fullscreen').addEventListener('click', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
   map.on('locationfound', e => {
@@ -536,9 +536,13 @@ async function loadBoundary() {
       style: { color: '#4f8cff', weight: 3, opacity: 0.95, fill: false, dashArray: null }, interactive: false,
     }).addTo(map);
     L.geoJSON(outline, { style: { color: '#ffffff', weight: 7, opacity: 0.35, fill: false }, interactive: false }).addTo(map).bringToBack();
-    if (!location.hash) map.fitBounds(state.boundaryLayer.getBounds(), { padding: [20, 20] });
+    if (!location.hash) map.fitBounds(state.boundaryLayer.getBounds(), fitPad());
     map.setMaxBounds(state.boundaryLayer.getBounds().pad(0.6));
   } catch (e) { /* pas de contour */ }
+}
+function fitPad() {
+  const left = document.body.classList.contains('collapsed') || window.innerWidth < 760 ? 30 : 410;
+  return { paddingTopLeft: [left, 30], paddingBottomRight: [30, window.innerWidth < 760 ? window.innerHeight * 0.5 : 30] };
 }
 const inCasa = ll => !state.boundaryOuter || turf.booleanPointInPolygon(turf.point([ll.lng, ll.lat]), state.boundaryOuter);
 
