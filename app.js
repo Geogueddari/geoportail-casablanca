@@ -121,7 +121,7 @@ function renderStats() {
       <div class="bar"><span>${c.label}</span>
         <div class="track"><div class="fill" style="width:${(state.features[k].length / max) * 100}%;background:${c.color}"></div></div>
         <span class="n">${state.features[k].length}</span></div>`).join('') +
-    `<p class="hint" style="margin-top:8px">${total.toLocaleString('fr-FR')} équipements au total</p>`;
+    `<p class="hint" style="margin-top:8px">${total.toLocaleString('fr-FR')} équipements au total${state.updated ? ` · données du ${new Date(state.updated).toLocaleDateString('fr-FR')}` : ''}</p>`;
 }
 
 function runProximity(latlng) {
@@ -195,10 +195,27 @@ async function fetchOverpass() {
   throw lastErr;
 }
 
+// 1) Instantané hebdomadaire (data/equipements.json, généré par GitHub Actions)
+// 2) Sinon, requête Overpass en direct
+async function loadData() {
+  try {
+    const res = await fetch('data/equipements.json', { cache: 'no-cache' });
+    if (res.ok) {
+      const { rows, updated } = await res.json();
+      state.updated = updated;
+      return rows.map(([lon, lat, amenity, name, street, phone, opening, id]) => ({
+        type: { n: 'node', w: 'way', r: 'relation' }[id[0]], id: id.slice(1), lat, lon,
+        tags: { amenity: amenity === 'clinic' ? 'clinic' : amenity, name, 'addr:street': street, phone, opening_hours: opening },
+      }));
+    }
+  } catch (e) { /* on bascule sur Overpass */ }
+  return fetchOverpass();
+}
+
 async function init() {
   const loader = document.getElementById('loader');
   try {
-    const elements = await fetchOverpass();
+    const elements = await loadData();
     state.features = toFeatures(elements);
     buildLayers();
     renderLayerControls();

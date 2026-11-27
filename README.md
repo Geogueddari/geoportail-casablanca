@@ -4,7 +4,7 @@ Carte web interactive des équipements de santé et d'éducation de Casablanca (
 
 ## Fonctionnalités
 
-- **Données live** : requête Overpass API sur l'emprise de Casablanca, avec serveur de secours.
+- **Données OSM à jour** : une GitHub Action interroge l'Overpass API chaque semaine et publie un instantané (`data/equipements.json`) ; en secours, la carte interroge Overpass en direct.
 - **5 couches thématiques** activables, avec regroupement des points (clustering) coloré par catégorie.
 - **Recherche** par nom, avec zoom automatique et fiche d'information (adresse, téléphone, horaires, lien OSM).
 - **Analyse de proximité** (Turf.js) : un clic sur la carte calcule l'équipement le plus proche de chaque couche active, la distance, et le nombre d'équipements dans un rayon réglable (250 m à 3 km).
@@ -14,7 +14,7 @@ Carte web interactive des équipements de santé et d'éducation de Casablanca (
 
 ## Stack
 
-Leaflet 1.9 · Leaflet.markercluster · Turf.js · Overpass API · HTML/CSS/JavaScript sans framework ni build.
+Leaflet 1.9 · Leaflet.markercluster · Turf.js · Overpass API · Python · GitHub Actions · HTML/CSS/JavaScript sans framework ni build.
 
 ## Lancer le projet
 
