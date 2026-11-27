@@ -531,10 +531,11 @@ async function loadBoundary() {
     L.geoJSON(turf.polygon([world, ...poly.geometry.coordinates.slice(0, 1)]), {
       style: { stroke: false, fillColor: '#0b1020', fillOpacity: 0.35 }, interactive: false,
     }).addTo(map);
-    state.boundaryLayer = L.geoJSON(poly, {
+    const outline = turf.polygon([poly.geometry.coordinates[0]]);
+    state.boundaryLayer = L.geoJSON(outline, {
       style: { color: '#4f8cff', weight: 3, opacity: 0.95, fill: false, dashArray: null }, interactive: false,
     }).addTo(map);
-    L.geoJSON(poly, { style: { color: '#ffffff', weight: 7, opacity: 0.35, fill: false }, interactive: false }).addTo(map).bringToBack();
+    L.geoJSON(outline, { style: { color: '#ffffff', weight: 7, opacity: 0.35, fill: false }, interactive: false }).addTo(map).bringToBack();
     if (!location.hash) map.fitBounds(state.boundaryLayer.getBounds(), { padding: [20, 20] });
     map.setMaxBounds(state.boundaryLayer.getBounds().pad(0.6));
   } catch (e) { /* pas de contour */ }
@@ -624,7 +625,8 @@ async function computeRoute() {
       L.geoJSON(route.geometry, { style: { color: '#4f8cff', weight: 5.5, opacity: 1 } }),
     ]).addTo(state.routeGroup);
     Object.values(r.markers).forEach(m => m && m.bringToFront?.());
-    map.fitBounds(L.geoJSON(route.geometry).getBounds(), { padding: [60, 60], maxZoom: 16 });
+    const left = document.body.classList.contains('collapsed') || window.innerWidth < 760 ? 60 : 420;
+    map.fitBounds(L.geoJSON(route.geometry).getBounds(), { paddingTopLeft: [left, 60], paddingBottomRight: [60, 60], maxZoom: 16 });
     const steps = route.legs[0].steps;
     $('#routeSummary').innerHTML = `<div class="route-sum"><b>${fmtDuration(route.duration)}</b><span>${fmtDist(route.distance)}</span></div>`;
     $('#routeSteps').innerHTML = steps.map((st, i) => `<li data-i="${i}"><span class="ri">${stepIcon(st)}</span><span>${esc(stepText(st, i === 0))}</span><small>${st.distance > 0 ? fmtDist(st.distance) : ''}</small></li>`).join('');
