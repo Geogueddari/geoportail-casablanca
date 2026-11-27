@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Géoportail des équipements – Casablanca</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="panel">
+    <header>
+      <h1>Équipements de Casablanca</h1>
+      <p class="sub">Santé et éducation – données OpenStreetMap en temps réel</p>
+    </header>
+
+    <section>
+      <label for="search" class="lbl">Rechercher un équipement</label>
+      <input id="search" type="search" placeholder="Nom, ex. CHU Ibn Rochd" autocomplete="off">
+      <ul id="results"></ul>
+    </section>
+
+    <section>
+      <span class="lbl">Couches</span>
+      <div id="layers"></div>
+    </section>
+
+    <section>
+      <span class="lbl">Analyse de proximité</span>
+      <p class="hint">Cliquez sur la carte : l'outil trouve l'équipement le plus proche de chaque couche active et compte les équipements dans le rayon choisi.</p>
+      <div id="nearest" class="nearest empty">Aucun point sélectionné.</div>
+      <label class="radius">Rayon <input id="radius" type="range" min="250" max="3000" step="250" value="1000"> <output id="radiusVal">1 000 m</output></label>
+    </section>
+
+    <section>
+      <span class="lbl">Statistiques</span>
+      <div id="stats"></div>
+    </section>
+
+    <footer>
+      <button id="export" type="button">Exporter en GeoJSON</button>
+      <p class="credits">Données © contributeurs OpenStreetMap (ODbL) · Overpass API · Leaflet · Turf.js</p>
+    </footer>
+  </aside>
+
+  <main id="map" aria-label="Carte interactive"></main>
+  <div id="loader">Chargement des données OpenStreetMap…</div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
