@@ -12,12 +12,14 @@ const CATEGORIES = {
 // Emprise de Casablanca (sud, ouest, nord, est)
 const BBOX = [33.45, -7.75, 33.65, -7.45];
 const OVERPASS_URLS = [
-  'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ];
-const QUERY = `[out:json][timeout:60];
-(nwr["amenity"~"^(hospital|clinic|doctors|pharmacy|school|university|college)$"](${BBOX.join(',')}););
-out center tags;`;
+const QUERY = `[out:json][timeout:90][bbox:${BBOX.join(',')}];
+(node["amenity"~"^(hospital|clinic|doctors|pharmacy|school|university|college)$"];
+ way["amenity"~"^(hospital|clinic|doctors|pharmacy|school|university|college)$"];);
+out center tags qt;`;
 
 const map = L.map('map', { zoomControl: true }).setView([33.573, -7.59], 12);
 const baseLayers = {
@@ -184,13 +186,23 @@ function setupExport() {
 }
 
 async function fetchOverpass() {
+  const loader = document.getElementById('loader');
   let lastErr;
-  for (const url of OVERPASS_URLS) {
-    try {
-      const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: QUERY }) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json()).elements;
-    } catch (e) { lastErr = e; }
+  for (let round = 0; round < 2; round++) {
+    for (const [i, url] of OVERPASS_URLS.entries()) {
+      loader.textContent = `Chargement des données OpenStreetMap… (serveur ${i + 1}/${OVERPASS_URLS.length})`;
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 100000);
+      try {
+        const res = await fetch(`${url}?data=${encodeURIComponent(QUERY)}`, { signal: ctl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()).elements;
+      } catch (e) {
+        lastErr = e.name === 'AbortError' ? new Error('délai dépassé') : e;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
   }
   throw lastErr;
 }
@@ -229,7 +241,7 @@ async function init() {
     });
     loader.classList.add('hidden');
   } catch (e) {
-    loader.textContent = `Impossible de charger les données (${e.message}). Réessayez dans un instant.`;
+    loader.innerHTML = `Serveurs OpenStreetMap indisponibles (${escapeHtml(e.message)}). <a href="#" style="color:#9cc2ff" onclick="location.reload();return false">Réessayer</a>`;
   }
 }
 

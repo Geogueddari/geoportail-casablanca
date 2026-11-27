@@ -4,7 +4,7 @@ Carte web interactive des équipements de santé et d'éducation de Casablanca (
 
 ## Fonctionnalités
 
-- **Données OSM à jour** : une GitHub Action interroge l'Overpass API chaque semaine et publie un instantané (`data/equipements.json`) ; en secours, la carte interroge Overpass en direct.
+- **Données OSM en direct** : requête Overpass API sur l'emprise de Casablanca, avec bascule automatique entre trois serveurs. Un instantané local (`data/equipements.json`, généré par `scripts/update_data.py`) est utilisé en priorité s'il est présent.
 - **5 couches thématiques** activables, avec regroupement des points (clustering) coloré par catégorie.
 - **Recherche** par nom, avec zoom automatique et fiche d'information (adresse, téléphone, horaires, lien OSM).
 - **Analyse de proximité** (Turf.js) : un clic sur la carte calcule l'équipement le plus proche de chaque couche active, la distance, et le nombre d'équipements dans un rayon réglable (250 m à 3 km).
@@ -14,7 +14,7 @@ Carte web interactive des équipements de santé et d'éducation de Casablanca (
 
 ## Stack
 
-Leaflet 1.9 · Leaflet.markercluster · Turf.js · Overpass API · Python · GitHub Actions · HTML/CSS/JavaScript sans framework ni build.
+Leaflet 1.9 · Leaflet.markercluster · Turf.js · Overpass API · Python · HTML/CSS/JavaScript sans framework ni build.
 
 ## Lancer le projet
 
@@ -25,7 +25,13 @@ python -m http.server 8000
 # puis http://localhost:8000
 ```
 
-Publication possible directement sur GitHub Pages (Settings → Pages → branche `main`).
+Pour un chargement instantané, générez l'instantané de données puis poussez-le :
+
+```bash
+python scripts/update_data.py   # écrit data/equipements.json
+```
+
+Publication sur GitHub Pages (Settings → Pages → branche `main`).
 
 ## Pistes d'évolution
 
