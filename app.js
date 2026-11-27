@@ -37,6 +37,8 @@ const state = {
   mode: 'points', basemap: 'osm', tool: null, updated: null, ready: false,
   heat: null, hex: null, hexMax: null, zone: null, zoneLayer: null, drawer: null,
   analysis: null, measure: { pts: [], line: null, markers: [] }, lastProx: null,
+  route: { start: null, end: null, startName: '', endName: '', profile: 'car', layer: null, markers: {}, awaitLocate: false, req: 0 },
+  boundaryLayer: null, boundaryOuter: null,
 };
 
 // ---------------------------------------------------------------- Carte
@@ -51,6 +53,7 @@ const baseLayers = Object.fromEntries(Object.entries(BASEMAPS).map(([k, b]) => {
   return [k, L.layerGroup(layers)];
 }));
 state.analysis = L.layerGroup().addTo(map);
+state.routeGroup = L.layerGroup().addTo(map);
 
 // ---------------------------------------------------------------- Utilitaires
 const $ = s => document.querySelector(s);
@@ -147,7 +150,7 @@ function popupHtml(p, latlng) {
     <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
     <div class="acts">
       <button onclick="runProximity(L.latLng(${latlng.lat},${latlng.lng}))">Proximité</button>
-      <a href="https://www.openstreetmap.org/directions?to=${latlng.lat}%2C${latlng.lng}" target="_blank" rel="noopener">Itinéraire</a>
+      <button onclick="routeToFeature('${p.id}')">Itinéraire</button>
       <a href="https://www.openstreetmap.org/${p.id}" target="_blank" rel="noopener">OSM</a>
     </div></div>`;
 }
@@ -322,6 +325,7 @@ const HINTS = {
   measure: 'Cliquez pour ajouter des points, double-cliquez pour terminer la mesure.',
   polygon: 'Dessinez un polygone (clic par sommet, clic sur le premier point pour fermer).',
   circle: 'Cliquez-glissez pour tracer un cercle d\'étude.',
+  route: 'Cliquez le point de départ puis l\'arrivée (dans Casablanca). Les marqueurs sont déplaçables.',
 };
 function setTool(tool) {
   if (state.drawer) { state.drawer.disable(); state.drawer = null; }
@@ -334,6 +338,7 @@ function setTool(tool) {
   else map.doubleClickZoom.enable();
   const shape = { color: '#22d3ee', weight: 2, fillOpacity: 0.08 };
   if (state.tool === 'polygon') { state.drawer = new L.Draw.Polygon(map, { shapeOptions: shape, showArea: true, metric: true }); state.drawer.enable(); }
+  if (state.tool === 'route') { $('#routeCard').hidden = false; }
   if (state.tool === 'circle') { state.drawer = new L.Draw.Circle(map, { shapeOptions: shape, metric: true }); state.drawer.enable(); }
 }
 
@@ -475,6 +480,7 @@ function setupUi() {
     if (card.id === 'proxCard') { state.lastProx = null; state.analysis.clearLayers(); if (state.zoneLayer) state.analysis.addLayer(state.zoneLayer); }
     if (card.id === 'zoneCard') { state.zone = null; if (state.zoneLayer) state.analysis.removeLayer(state.zoneLayer); state.zoneLayer = null; }
     if (card.id === 'measureCard') clearMeasure();
+    if (card.id === 'routeCard') { clearRoute(); if (state.tool === 'route') setTool('route'); }
   }));
   $('#exportGeojson').addEventListener('click', exportGeojson);
   $('#exportCsv').addEventListener('click', exportCsv);
@@ -492,20 +498,186 @@ function setupUi() {
   document.querySelectorAll('.rail-btn[data-rail-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.railTool)));
   $('#zoomIn').addEventListener('click', () => map.zoomIn());
   $('#zoomOut').addEventListener('click', () => map.zoomOut());
-  $('#home').addEventListener('click', () => map.flyTo(HOME.center, HOME.zoom, { duration: 0.8 }));
+  $('#home').addEventListener('click', () => state.boundaryLayer ? map.flyToBounds(state.boundaryLayer.getBounds(), { padding: [30, 30], duration: 0.8 }) : map.flyTo(HOME.center, HOME.zoom, { duration: 0.8 }));
   $('#locate').addEventListener('click', () => map.locate({ setView: true, maxZoom: 16 }));
   $('#fullscreen').addEventListener('click', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
-  map.on('locationfound', e => { runProximity(e.latlng); L.circle(e.latlng, { radius: e.accuracy, color: '#22d3ee', weight: 1, fillOpacity: 0.1 }).addTo(state.analysis); });
+  map.on('locationfound', e => {
+    if (state.route.awaitLocate) { state.route.awaitLocate = false; setRoutePoint('start', e.latlng, 'Ma position'); return; }
+    runProximity(e.latlng); L.circle(e.latlng, { radius: e.accuracy, color: '#22d3ee', weight: 1, fillOpacity: 0.1 }).addTo(state.analysis);
+  });
   map.on('locationerror', () => toast('Localisation indisponible'));
   map.on('mousemove', e => { $('#coords').textContent = `${Math.abs(e.latlng.lat).toFixed(5)}° ${e.latlng.lat >= 0 ? 'N' : 'S'}, ${Math.abs(e.latlng.lng).toFixed(5)}° ${e.latlng.lng >= 0 ? 'E' : 'O'}`; });
   map.on('moveend', () => { updateKpis(); writeHash(); });
   map.on('click', e => {
     if (state.tool === 'proximity') runProximity(e.latlng);
     else if (state.tool === 'measure') measureClick(e.latlng);
+    else if (state.tool === 'route') routeClick(e.latlng);
   });
   map.on('dblclick', () => { if (state.tool === 'measure') setTool('measure'); });
   map.on(L.Draw.Event.CREATED, e => analyseZone(e.layer));
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.tool) setTool(state.tool); });
+}
+
+// ---------------------------------------------------------------- Limite communale
+async function loadBoundary() {
+  try {
+    const res = await fetch('data/casablanca.geojson');
+    if (!res.ok) return;
+    const fc = await res.json();
+    const poly = fc.features[0];
+    state.boundaryOuter = turf.polygon([poly.geometry.coordinates[0]]);
+    // masque inversé : assombrit tout ce qui est hors de Casablanca
+    const world = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
+    L.geoJSON(turf.polygon([world, ...poly.geometry.coordinates.slice(0, 1)]), {
+      style: { stroke: false, fillColor: '#0b1020', fillOpacity: 0.35 }, interactive: false,
+    }).addTo(map);
+    state.boundaryLayer = L.geoJSON(poly, {
+      style: { color: '#4f8cff', weight: 3, opacity: 0.95, fill: false, dashArray: null }, interactive: false,
+    }).addTo(map);
+    L.geoJSON(poly, { style: { color: '#ffffff', weight: 7, opacity: 0.35, fill: false }, interactive: false }).addTo(map).bringToBack();
+    if (!location.hash) map.fitBounds(state.boundaryLayer.getBounds(), { padding: [20, 20] });
+    map.setMaxBounds(state.boundaryLayer.getBounds().pad(0.6));
+  } catch (e) { /* pas de contour */ }
+}
+const inCasa = ll => !state.boundaryOuter || turf.booleanPointInPolygon(turf.point([ll.lng, ll.lat]), state.boundaryOuter);
+
+// ---------------------------------------------------------------- Itinéraire (OSRM, serveurs FOSSGIS)
+const ROUTERS = { car: 'routed-car', bike: 'routed-bike', foot: 'routed-foot' };
+const pinIcon = (label, color) => L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 30],
+  html: `<div class="route-pin" style="background:${color}"><span>${label}</span></div>` });
+
+function setupRouting() {
+  document.querySelectorAll('#routeMode button').forEach(b => b.addEventListener('click', () => {
+    state.route.profile = b.dataset.profile;
+    document.querySelectorAll('#routeMode button').forEach(x => x.classList.toggle('on', x === b));
+    computeRoute();
+  }));
+  $('#routeLocate').addEventListener('click', () => { state.route.awaitLocate = true; map.locate({ setView: false }); toast('Recherche de votre position…'); });
+  $('#routeSwap').addEventListener('click', () => {
+    const r = state.route;
+    [r.start, r.end, r.startName, r.endName] = [r.end, r.start, r.endName, r.startName];
+    drawRouteMarkers(); computeRoute();
+  });
+  $('#routeClear').addEventListener('click', clearRoute);
+}
+
+function routeTo(latlng, name) {
+  map.closePopup();
+  switchTab('analysis');
+  if (state.tool !== 'route') setTool('route');
+  setRoutePoint('end', latlng, name);
+  if (!state.route.start) toast('Cliquez sur la carte pour choisir le départ (ou « Ma position »)');
+}
+window.routeTo = routeTo;
+window.routeToFeature = id => {
+  const f = state.all.find(x => x.properties.id === id);
+  if (f) routeTo(L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]), f.properties.name);
+};
+
+function routeClick(latlng) {
+  if (!state.route.start) setRoutePoint('start', latlng);
+  else if (!state.route.end) setRoutePoint('end', latlng);
+  else setRoutePoint('end', latlng);
+}
+
+function setRoutePoint(which, latlng, name = '') {
+  if (!inCasa(latlng)) { toast('Itinéraire limité à la commune de Casablanca'); return; }
+  state.route[which] = latlng;
+  state.route[which + 'Name'] = name;
+  $('#routeCard').hidden = false;
+  drawRouteMarkers();
+  computeRoute();
+}
+
+function drawRouteMarkers() {
+  const r = state.route;
+  for (const k of ['start', 'end']) {
+    if (r.markers[k]) { state.routeGroup.removeLayer(r.markers[k]); r.markers[k] = null; }
+    if (!r[k]) continue;
+    const m = L.marker(r[k], { icon: pinIcon(k === 'start' ? 'A' : 'B', k === 'start' ? '#22c55e' : '#ef4444'), draggable: true, zIndexOffset: 1000 }).addTo(state.routeGroup);
+    m.on('dragend', () => {
+      const ll = m.getLatLng();
+      if (!inCasa(ll)) { toast('Itinéraire limité à la commune de Casablanca'); m.setLatLng(r[k]); return; }
+      r[k] = ll; r[k + 'Name'] = ''; computeRoute();
+    });
+    r.markers[k] = m;
+  }
+  $('#routeStart').textContent = r.start ? (r.startName || `${r.start.lat.toFixed(5)}, ${r.start.lng.toFixed(5)}`) : 'Cliquez sur la carte…';
+  $('#routeEnd').textContent = r.end ? (r.endName || `${r.end.lat.toFixed(5)}, ${r.end.lng.toFixed(5)}`) : (r.start ? 'Cliquez sur la carte…' : '—');
+}
+
+async function computeRoute() {
+  const r = state.route;
+  if (r.layer) { state.routeGroup.removeLayer(r.layer); r.layer = null; }
+  if (!r.start || !r.end) { $('#routeSummary').innerHTML = ''; $('#routeSteps').innerHTML = ''; return; }
+  const id = ++r.req;
+  $('#routeSummary').innerHTML = '<p class="hint">Calcul de l\'itinéraire…</p>';
+  const url = `https://routing.openstreetmap.de/${ROUTERS[r.profile]}/route/v1/driving/${r.start.lng},${r.start.lat};${r.end.lng},${r.end.lat}?overview=full&geometries=geojson&steps=true`;
+  try {
+    const res = await fetch(url);
+    const j = await res.json();
+    if (id !== r.req) return;
+    if (j.code !== 'Ok' || !j.routes.length) throw new Error(j.message || 'aucun itinéraire');
+    const route = j.routes[0];
+    r.layer = L.layerGroup([
+      L.geoJSON(route.geometry, { style: { color: '#0b1020', weight: 9, opacity: 0.55 } }),
+      L.geoJSON(route.geometry, { style: { color: '#4f8cff', weight: 5.5, opacity: 1 } }),
+    ]).addTo(state.routeGroup);
+    Object.values(r.markers).forEach(m => m && m.bringToFront?.());
+    map.fitBounds(L.geoJSON(route.geometry).getBounds(), { padding: [60, 60], maxZoom: 16 });
+    const steps = route.legs[0].steps;
+    $('#routeSummary').innerHTML = `<div class="route-sum"><b>${fmtDuration(route.duration)}</b><span>${fmtDist(route.distance)}</span></div>`;
+    $('#routeSteps').innerHTML = steps.map((st, i) => `<li data-i="${i}"><span class="ri">${stepIcon(st)}</span><span>${esc(stepText(st, i === 0))}</span><small>${st.distance > 0 ? fmtDist(st.distance) : ''}</small></li>`).join('');
+    $('#routeSteps').querySelectorAll('li').forEach(li => li.addEventListener('click', () => {
+      const [lon, lat] = steps[li.dataset.i].maneuver.location;
+      map.flyTo([lat, lon], 17, { duration: 0.6 });
+    }));
+  } catch (e) {
+    if (id !== r.req) return;
+    $('#routeSummary').innerHTML = `<p class="hint">Service d'itinéraire indisponible (${esc(e.message)}).</p>`;
+    $('#routeSteps').innerHTML = '';
+  }
+}
+
+function clearRoute() {
+  const r = state.route;
+  if (r.layer) state.routeGroup.removeLayer(r.layer);
+  Object.values(r.markers).forEach(m => m && state.routeGroup.removeLayer(m));
+  Object.assign(r, { start: null, end: null, startName: '', endName: '', layer: null, markers: {} });
+  drawRouteMarkers();
+  $('#routeSummary').innerHTML = ''; $('#routeSteps').innerHTML = '';
+}
+
+function fmtDuration(sec) {
+  const m = Math.max(1, Math.round(sec / 60));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+}
+const MOD = { left: 'à gauche', right: 'à droite', 'slight left': 'légèrement à gauche', 'slight right': 'légèrement à droite', 'sharp left': 'franchement à gauche', 'sharp right': 'franchement à droite', straight: 'tout droit', uturn: 'demi-tour' };
+function stepText(st, first) {
+  const m = st.maneuver, name = st.name ? ` sur ${st.name}` : '', dir = MOD[m.modifier] || '';
+  switch (m.type) {
+    case 'depart': return `Départ${name}`;
+    case 'arrive': return 'Vous êtes arrivé à destination';
+    case 'roundabout': case 'rotary': case 'roundabout turn': return `Au rond-point, prenez la ${m.exit ? m.exit + (m.exit === 1 ? 're' : 'e') + ' ' : ''}sortie${name}`;
+    case 'exit roundabout': case 'exit rotary': return `Sortez du rond-point${name}`;
+    case 'merge': return `Rejoignez la voie ${dir}${name}`;
+    case 'on ramp': return `Prenez la bretelle ${dir}${name}`;
+    case 'off ramp': return `Prenez la sortie ${dir}${name}`;
+    case 'fork': return `À l'embranchement, restez ${dir}${name}`;
+    case 'end of road': return `Au bout de la route, tournez ${dir}${name}`;
+    case 'continue': case 'new name': return m.modifier && m.modifier !== 'straight' ? `Continuez ${dir}${name}` : `Continuez tout droit${name}`;
+    default: return m.modifier === 'uturn' ? `Faites demi-tour${name}` : m.modifier === 'straight' ? `Continuez tout droit${name}` : `Tournez ${dir}${name}`;
+  }
+}
+function stepIcon(st) {
+  const t = st.maneuver.type, mod = st.maneuver.modifier || '';
+  if (t === 'depart') return 'A';
+  if (t === 'arrive') return 'B';
+  if (t.includes('roundabout') || t.includes('rotary')) return '⟳';
+  if (mod === 'uturn') return '↶';
+  if (mod.includes('left')) return '↰';
+  if (mod.includes('right')) return '↱';
+  return '↑';
 }
 
 // ---------------------------------------------------------------- Démarrage
@@ -515,9 +687,12 @@ async function init() {
   renderBasemaps();
   setupUi();
   document.querySelectorAll('#viewMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
+  await loadBoundary();
+  setupRouting();
   try {
     const elements = await loadData();
     state.features = toFeatures(elements);
+    if (state.boundaryOuter) for (const k of Object.keys(state.features)) state.features[k] = state.features[k].filter(f => turf.booleanPointInPolygon(f, state.boundaryOuter));
     state.all = Object.values(state.features).flat();
     buildPointLayers();
     renderLayerList();

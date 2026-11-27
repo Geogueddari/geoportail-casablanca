@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <div id="map" aria-label="Carte interactive"></div>
@@ -76,6 +76,7 @@
           <button class="tool" data-tool="measure"><span class="ti">↔</span>Mesure</button>
           <button class="tool" data-tool="polygon"><span class="ti">⬠</span>Zone libre</button>
           <button class="tool" data-tool="circle"><span class="ti">◯</span>Zone cercle</button>
+          <button class="tool tool-wide" data-tool="route"><span class="ti">⇢</span>Itinéraire</button>
         </div>
         <p class="hint" id="toolHint">Choisissez un outil puis cliquez sur la carte.</p>
 
@@ -89,6 +90,27 @@
           <div class="card-head"><b>Zone d'étude</b><button class="link" data-clear>Effacer</button></div>
           <div class="zone-meta" id="zoneMeta"></div>
           <div id="zoneResults" class="bars"></div>
+        </div>
+
+        <div class="card" id="routeCard" hidden>
+          <div class="card-head"><b>Itinéraire</b><button class="link" data-clear>Effacer</button></div>
+          <div class="segmented small" id="routeMode">
+            <button data-profile="car" class="on">Voiture</button>
+            <button data-profile="bike">Vélo</button>
+            <button data-profile="foot">À pied</button>
+          </div>
+          <div class="route-pts">
+            <div class="rp"><i style="background:#22c55e">A</i><span id="routeStart">Cliquez sur la carte…</span></div>
+            <div class="rp"><i style="background:#ef4444">B</i><span id="routeEnd">—</span></div>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost sm" id="routeLocate">Ma position</button>
+            <button class="btn ghost sm" id="routeSwap">Inverser</button>
+            <button class="btn ghost sm" id="routeClear">Réinitialiser</button>
+          </div>
+          <div id="routeSummary"></div>
+          <ol id="routeSteps" class="route-steps"></ol>
+          <p class="hint">Calcul OSRM (serveurs FOSSGIS), limité à la commune de Casablanca.</p>
         </div>
 
         <div class="card" id="measureCard" hidden>
@@ -140,6 +162,9 @@
     <button class="rail-btn" data-rail-tool="measure" data-tip="Mesure" aria-label="Outil mesure">
       <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M21.7 7.3 16.7 2.3a1 1 0 0 0-1.4 0L2.3 15.3a1 1 0 0 0 0 1.4l5 5a1 1 0 0 0 1.4 0l13-13a1 1 0 0 0 0-1.4ZM8 19.6 4.4 16 6 14.4l1.3 1.3 1.4-1.4-1.3-1.3L9 11.4l2.3 2.3 1.4-1.4-2.3-2.3L12 8.4l1.3 1.3 1.4-1.4L13.4 7 16 4.4 19.6 8 8 19.6Z"/></svg>
     </button>
+ <button class="rail-btn" data-rail-tool="route" data-tip="Itinéraire" aria-label="Outil itinéraire">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M18 15a3 3 0 0 0-2.8 2H9a2 2 0 0 1 0-4h6a4 4 0 0 0 0-8H8.8A3 3 0 1 0 6 9a3 3 0 0 0 2.8-2H15a2 2 0 0 1 0 4H9a4 4 0 0 0 0 8h6.2a3 3 0 1 0 2.8-4ZM6 7a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm12 12a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>
+    </button>
     <button class="rail-btn" data-rail-tool="polygon" data-tip="Zone d'étude" aria-label="Outil zone d'étude">
       <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2 2 9.2 5.8 21h12.4L22 9.2 12 2Zm4.7 17H7.3L4.4 10l7.6-5.5 7.6 5.5-2.9 9Z"/></svg>
     </button>
@@ -179,6 +204,6 @@
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
   <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

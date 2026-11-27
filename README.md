@@ -8,11 +8,13 @@ Carte web interactive des équipements de santé et d'éducation de Casablanca (
 - 5 thématiques activables (hôpitaux, cliniques, pharmacies, écoles, universités) avec compteurs.
 - Trois représentations : points regroupés (clusters en anneau montrant la répartition par thématique), **heatmap** de densité et **grille hexagonale** (taille de cellule réglable, 300 m à 1,5 km).
 - Quatre fonds de carte : sombre, clair, OpenStreetMap, satellite (Esri).
+- **Contour de la commune de Casablanca** (OpenStreetMap) avec masque assombrissant l'extérieur ; les données sont filtrées sur ce périmètre.
 - Légende dynamique, échelle métrique, coordonnées du curseur.
 
 **Analyse spatiale (Turf.js)**
 - **Proximité** : équipement le plus proche par thématique, distance, et comptage dans un rayon réglable (250 m à 3 km).
 - **Zone d'étude** : polygone libre ou cercle dessiné sur la carte → surface, effectifs par thématique, densité au km².
+- **Itinéraire intégré** (OSRM, serveurs FOSSGIS) : voiture, vélo ou à pied, départ/arrivée par clic, depuis une fiche ou « Ma position », marqueurs déplaçables, durée, distance et feuille de route en français. Limité à la commune de Casablanca.
 - **Mesure** de distance multi-segments.
 - **Géolocalisation** de l'utilisateur avec analyse de proximité automatique.
 - Indicateurs en direct : total, équipements dans la vue, densité dans la vue.
