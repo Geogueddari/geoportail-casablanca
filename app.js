@@ -1,16 +1,18 @@
-// Géoportail des équipements de Casablanca
-// Leaflet + OpenStreetMap (Overpass API) + Turf.js
+/* Géoportail des équipements de Casablanca
+ * Leaflet · Turf.js · Leaflet.markercluster · Leaflet.heat · Leaflet.draw
+ * Données : OpenStreetMap via l'API Overpass (ou instantané data/equipements.json)
+ */
 
+// ---------------------------------------------------------------- Configuration
 const CATEGORIES = {
-  hospital:   { label: 'Hôpitaux', one: 'Hôpital',     color: '#d63a3a', match: t => t.amenity === 'hospital' },
-  clinic:     { label: 'Cliniques', one: 'Clinique',    color: '#e98b2a', match: t => t.amenity === 'clinic' || t.amenity === 'doctors' },
-  pharmacy:   { label: 'Pharmacies', one: 'Pharmacie',   color: '#2f9e44', match: t => t.amenity === 'pharmacy' },
-  school:     { label: 'Écoles', one: 'École',       color: '#1f6feb', match: t => t.amenity === 'school' },
-  university: { label: 'Universités', one: 'Université',  color: '#7048e8', match: t => t.amenity === 'university' || t.amenity === 'college' },
+  hospital:   { label: 'Hôpitaux',    one: 'Hôpital',    color: '#ff5d6c', glyph: 'H',  match: a => a === 'hospital' },
+  clinic:     { label: 'Cliniques',   one: 'Clinique',   color: '#ffa94d', glyph: 'C',  match: a => a === 'clinic' || a === 'doctors' },
+  pharmacy:   { label: 'Pharmacies',  one: 'Pharmacie',  color: '#3ddc97', glyph: '+',  match: a => a === 'pharmacy' },
+  school:     { label: 'Écoles',      one: 'École',      color: '#4f8cff', glyph: 'É',  match: a => a === 'school' },
+  university: { label: 'Universités', one: 'Université', color: '#b197fc', glyph: 'U',  match: a => a === 'university' || a === 'college' },
 };
-
-// Emprise de Casablanca (sud, ouest, nord, est)
-const BBOX = [33.45, -7.75, 33.65, -7.45];
+const BBOX = [33.45, -7.75, 33.65, -7.45]; // sud, ouest, nord, est
+const HOME = { center: [33.573, -7.59], zoom: 12 };
 const OVERPASS_URLS = [
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass-api.de/api/interpreter',
@@ -20,177 +22,56 @@ const QUERY = `[out:json][timeout:90][bbox:${BBOX.join(',')}];
 (node["amenity"~"^(hospital|clinic|doctors|pharmacy|school|university|college)$"];
  way["amenity"~"^(hospital|clinic|doctors|pharmacy|school|university|college)$"];);
 out center tags qt;`;
-
-const map = L.map('map', { zoomControl: true }).setView([33.573, -7.59], 12);
-const baseLayers = {
-  'Plan (OSM)': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, attribution: '© OpenStreetMap',
-  }).addTo(map),
-  'Clair (Carto)': L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-    maxZoom: 19, attribution: '© OpenStreetMap © CARTO',
-  }),
+const BASEMAPS = {
+  dark:      { label: 'Sombre',    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', attr: '© OpenStreetMap © CARTO' },
+  light:     { label: 'Clair',     url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', attr: '© OpenStreetMap © CARTO' },
+  osm:       { label: 'OSM',       url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attr: '© OpenStreetMap' },
+  satellite: { label: 'Satellite', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', attr: 'Imagerie © Esri, Maxar' },
 };
-L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
-L.control.scale({ imperial: false }).addTo(map);
+const HEX_RAMP = ['#1e2a5a', '#2c3e9e', '#4f5fd6', '#8a5cf6', '#d946ef', '#fb7185', '#fdba74'];
 
-const state = { features: {}, groups: {}, active: new Set(Object.keys(CATEGORIES)), analysis: L.layerGroup().addTo(map), lastClick: null };
+// ---------------------------------------------------------------- État
+const state = {
+  features: {}, all: [], groups: {}, active: new Set(Object.keys(CATEGORIES)),
+  mode: 'points', basemap: 'dark', tool: null, updated: null, ready: false,
+  heat: null, hex: null, hexMax: null, zone: null, zoneLayer: null, drawer: null,
+  analysis: null, measure: { pts: [], line: null, markers: [] }, lastProx: null,
+};
 
-function categorize(tags) {
-  for (const [key, cat] of Object.entries(CATEGORIES)) if (cat.match(tags)) return key;
+// ---------------------------------------------------------------- Carte
+const map = L.map('map', { zoomControl: false, attributionControl: true, preferCanvas: true }).setView(HOME.center, HOME.zoom);
+L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
+const baseLayers = Object.fromEntries(Object.entries(BASEMAPS).map(([k, b]) =>
+  [k, L.tileLayer(b.url, { maxZoom: 19, attribution: b.attr })]));
+state.analysis = L.layerGroup().addTo(map);
+
+// ---------------------------------------------------------------- Utilitaires
+const $ = s => document.querySelector(s);
+const fmt = n => Number(n).toLocaleString('fr-FR');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtDist = m => m < 1000 ? `${fmt(Math.round(m))} m` : `${(m / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} km`;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400);
+}
+function tileThumb(url) {
+  const z = 12, lat = HOME.center[0] * Math.PI / 180, n = 2 ** z;
+  const x = Math.floor((HOME.center[1] + 180) / 360 * n);
+  const y = Math.floor((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * n);
+  return url.replace('{s}', 'a').replace('{z}', z).replace('{x}', x).replace('{y}', y).replace('{r}', '');
+}
+function categorize(amenity) {
+  for (const [k, c] of Object.entries(CATEGORIES)) if (c.match(amenity)) return k;
   return null;
 }
+const activeFeatures = () => [...state.active].flatMap(k => state.features[k] || []);
 
-function toFeatures(elements) {
-  const out = Object.fromEntries(Object.keys(CATEGORIES).map(k => [k, []]));
-  for (const el of elements) {
-    const lat = el.lat ?? el.center?.lat;
-    const lon = el.lon ?? el.center?.lon;
-    if (lat == null || lon == null) continue;
-    const tags = el.tags || {};
-    const cat = categorize(tags);
-    if (!cat) continue;
-    out[cat].push(turf.point([lon, lat], {
-      id: `${el.type}/${el.id}`,
-      name: tags['name:fr'] || tags.name || tags['name:ar'] || 'Sans nom',
-      category: cat,
-      address: [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' '),
-      phone: tags.phone || tags['contact:phone'] || '',
-      opening: tags.opening_hours || '',
-    }));
-  }
-  return out;
-}
-
-function popupHtml(p) {
-  const cat = CATEGORIES[p.category];
-  return `<div class="popup"><h3>${escapeHtml(p.name)}</h3>
-    <p style="color:${cat.color};font-weight:600">${cat.one}</p>
-    ${p.address ? `<p>${escapeHtml(p.address)}</p>` : ''}
-    ${p.phone ? `<p>☎ ${escapeHtml(p.phone)}</p>` : ''}
-    ${p.opening ? `<p>Horaires : ${escapeHtml(p.opening)}</p>` : ''}
-    <p><a href="https://www.openstreetmap.org/${p.id}" target="_blank" rel="noopener">Voir sur OSM</a></p></div>`;
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-function buildLayers() {
-  for (const [key, cat] of Object.entries(CATEGORIES)) {
-    const group = L.markerClusterGroup({
-      showCoverageOnHover: false,
-      maxClusterRadius: 45,
-      iconCreateFunction: c => L.divIcon({
-        html: `<div style="background:${cat.color};color:#fff;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3)">${c.getChildCount()}</div>`,
-        className: '', iconSize: [34, 34],
-      }),
-    });
-    for (const f of state.features[key]) {
-      const [lon, lat] = f.geometry.coordinates;
-      const m = L.circleMarker([lat, lon], { radius: 6, color: '#fff', weight: 2, fillColor: cat.color, fillOpacity: 1 });
-      m.bindPopup(popupHtml(f.properties));
-      m.feature = f;
-      group.addLayer(m);
-    }
-    state.groups[key] = group;
-    if (state.active.has(key)) group.addTo(map);
-  }
-}
-
-function renderLayerControls() {
-  const box = document.getElementById('layers');
-  box.innerHTML = '';
-  for (const [key, cat] of Object.entries(CATEGORIES)) {
-    const row = document.createElement('label');
-    row.className = 'layer';
-    row.innerHTML = `<input type="checkbox" ${state.active.has(key) ? 'checked' : ''}>
-      <span class="dot" style="background:${cat.color}"></span>${cat.label}
-      <span class="count">${state.features[key].length}</span>`;
-    row.querySelector('input').addEventListener('change', e => {
-      if (e.target.checked) { state.active.add(key); state.groups[key].addTo(map); }
-      else { state.active.delete(key); map.removeLayer(state.groups[key]); }
-      if (state.lastClick) runProximity(state.lastClick);
-    });
-    box.appendChild(row);
-  }
-}
-
-function renderStats() {
-  const total = Object.values(state.features).reduce((s, a) => s + a.length, 0);
-  const max = Math.max(...Object.values(state.features).map(a => a.length), 1);
-  document.getElementById('stats').innerHTML =
-    Object.entries(CATEGORIES).map(([k, c]) => `
-      <div class="bar"><span>${c.label}</span>
-        <div class="track"><div class="fill" style="width:${(state.features[k].length / max) * 100}%;background:${c.color}"></div></div>
-        <span class="n">${state.features[k].length}</span></div>`).join('') +
-    `<p class="hint" style="margin-top:8px">${total.toLocaleString('fr-FR')} équipements au total${state.updated ? ` · données du ${new Date(state.updated).toLocaleDateString('fr-FR')}` : ''}</p>`;
-}
-
-function runProximity(latlng) {
-  state.lastClick = latlng;
-  state.analysis.clearLayers();
-  const radius = Number(document.getElementById('radius').value);
-  const origin = turf.point([latlng.lng, latlng.lat]);
-  const buffer = turf.circle(origin, radius / 1000, { steps: 64, units: 'kilometers' });
-  L.geoJSON(buffer, { style: { color: '#1d2433', weight: 1.5, dashArray: '4 4', fillOpacity: 0.06 } }).addTo(state.analysis);
-  L.circleMarker(latlng, { radius: 7, color: '#1d2433', weight: 3, fillColor: '#fff', fillOpacity: 1 }).addTo(state.analysis);
-
-  const rows = [];
-  for (const key of state.active) {
-    const pts = state.features[key];
-    if (!pts.length) continue;
-    const nearest = turf.nearestPoint(origin, turf.featureCollection(pts));
-    const distM = Math.round(turf.distance(origin, nearest, { units: 'kilometers' }) * 1000);
-    const inRadius = turf.pointsWithinPolygon(turf.featureCollection(pts), buffer).features.length;
-    const [lon, lat] = nearest.geometry.coordinates;
-    L.polyline([latlng, [lat, lon]], { color: CATEGORIES[key].color, weight: 2, opacity: .8 }).addTo(state.analysis);
-    rows.push(`<div class="row"><span class="dot" style="background:${CATEGORIES[key].color}"></span>
-      <b>${escapeHtml(nearest.properties.name)}</b><span>${distM.toLocaleString('fr-FR')} m</span></div>
-      <div class="row" style="padding-left:20px;color:var(--muted)">${inRadius} ${(inRadius > 1 ? CATEGORIES[key].label : CATEGORIES[key].one).toLowerCase()} dans le rayon</div>`);
-  }
-  const box = document.getElementById('nearest');
-  box.classList.toggle('empty', !rows.length);
-  box.innerHTML = rows.length ? rows.join('') : 'Activez au moins une couche.';
-}
-
-function setupSearch() {
-  const input = document.getElementById('search');
-  const list = document.getElementById('results');
-  const all = () => Object.values(state.features).flat();
-  input.addEventListener('input', () => {
-    const q = input.value.trim().toLowerCase();
-    list.innerHTML = '';
-    if (q.length < 2) return;
-    all().filter(f => f.properties.name.toLowerCase().includes(q)).slice(0, 12).forEach(f => {
-      const li = document.createElement('li');
-      li.innerHTML = `<span class="dot" style="background:${CATEGORIES[f.properties.category].color}"></span>${escapeHtml(f.properties.name)}`;
-      li.addEventListener('click', () => {
-        const key = f.properties.category;
-        if (!state.active.has(key)) { state.active.add(key); state.groups[key].addTo(map); renderLayerControls(); }
-        const marker = state.groups[key].getLayers().find(m => m.feature === f);
-        state.groups[key].zoomToShowLayer(marker, () => marker.openPopup());
-      });
-      list.appendChild(li);
-    });
-  });
-}
-
-function setupExport() {
-  document.getElementById('export').addEventListener('click', () => {
-    const fc = turf.featureCollection([...state.active].flatMap(k => state.features[k]));
-    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' });
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'equipements_casablanca.geojson' });
-    a.click();
-    URL.revokeObjectURL(a.href);
-  });
-}
-
+// ---------------------------------------------------------------- Données
 async function fetchOverpass() {
-  const loader = document.getElementById('loader');
   let lastErr;
   for (let round = 0; round < 2; round++) {
     for (const [i, url] of OVERPASS_URLS.entries()) {
-      loader.textContent = `Chargement des données OpenStreetMap… (serveur ${i + 1}/${OVERPASS_URLS.length})`;
+      $('#loaderMsg').textContent = `Serveur ${i + 1}/${OVERPASS_URLS.length}${round ? ' (nouvel essai)' : ''} – les serveurs publics peuvent être lents.`;
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 100000);
       try {
@@ -199,16 +80,12 @@ async function fetchOverpass() {
         return (await res.json()).elements;
       } catch (e) {
         lastErr = e.name === 'AbortError' ? new Error('délai dépassé') : e;
-      } finally {
-        clearTimeout(timer);
-      }
+      } finally { clearTimeout(timer); }
     }
   }
   throw lastErr;
 }
 
-// 1) Instantané hebdomadaire (data/equipements.json, généré par GitHub Actions)
-// 2) Sinon, requête Overpass en direct
 async function loadData() {
   try {
     const res = await fetch('data/equipements.json', { cache: 'no-cache' });
@@ -217,32 +94,427 @@ async function loadData() {
       state.updated = updated;
       return rows.map(([lon, lat, amenity, name, street, phone, opening, id]) => ({
         type: { n: 'node', w: 'way', r: 'relation' }[id[0]], id: id.slice(1), lat, lon,
-        tags: { amenity: amenity === 'clinic' ? 'clinic' : amenity, name, 'addr:street': street, phone, opening_hours: opening },
+        tags: { amenity, name, 'addr:street': street, phone, opening_hours: opening },
       }));
     }
-  } catch (e) { /* on bascule sur Overpass */ }
+  } catch (e) { /* bascule sur Overpass */ }
   return fetchOverpass();
 }
 
-async function init() {
-  const loader = document.getElementById('loader');
-  try {
-    const elements = await loadData();
-    state.features = toFeatures(elements);
-    buildLayers();
-    renderLayerControls();
-    renderStats();
-    setupSearch();
-    setupExport();
-    map.on('click', e => runProximity(e.latlng));
-    document.getElementById('radius').addEventListener('input', e => {
-      document.getElementById('radiusVal').textContent = `${Number(e.target.value).toLocaleString('fr-FR')} m`;
-      if (state.lastClick) runProximity(state.lastClick);
+function toFeatures(elements) {
+  const out = Object.fromEntries(Object.keys(CATEGORIES).map(k => [k, []]));
+  const seen = new Set();
+  for (const el of elements) {
+    const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
+    if (lat == null || lon == null) continue;
+    const t = el.tags || {};
+    const cat = categorize(t.amenity);
+    const id = `${el.type}/${el.id}`;
+    if (!cat || seen.has(id)) continue;
+    seen.add(id);
+    out[cat].push(turf.point([lon, lat], {
+      id, category: cat,
+      name: t['name:fr'] || t.name || t['name:ar'] || `${CATEGORIES[cat].one} sans nom`,
+      address: [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '),
+      phone: t.phone || t['contact:phone'] || '',
+      opening: t.opening_hours || '',
+      operator: t.operator || '',
+    }));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Rendu des couches
+function popupHtml(p, latlng) {
+  const c = CATEGORIES[p.category];
+  const rows = [
+    p.address && ['Adresse', esc(p.address)],
+    p.phone && ['Téléphone', `<a href="tel:${esc(p.phone)}" style="color:#9cb8ff">${esc(p.phone)}</a>`],
+    p.opening && ['Horaires', esc(p.opening)],
+    p.operator && ['Gestion', esc(p.operator)],
+    ['Position', `<span class="mono">${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}</span>`],
+  ].filter(Boolean);
+  return `<div class="pop">
+    <span class="pop-tag" style="background:${c.color}22;color:${c.color}">${c.one}</span>
+    <h3>${esc(p.name)}</h3>
+    <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    <div class="acts">
+      <button onclick="runProximity(L.latLng(${latlng.lat},${latlng.lng}))">Proximité</button>
+      <a href="https://www.openstreetmap.org/directions?to=${latlng.lat}%2C${latlng.lng}" target="_blank" rel="noopener">Itinéraire</a>
+      <a href="https://www.openstreetmap.org/${p.id}" target="_blank" rel="noopener">OSM</a>
+    </div></div>`;
+}
+
+function clusterIcon(cl) {
+  const counts = {};
+  for (const m of cl.getAllChildMarkers()) counts[m.feature.properties.category] = (counts[m.feature.properties.category] || 0) + 1;
+  const n = cl.getChildCount(), s = n < 10 ? 34 : n < 50 ? 42 : n < 200 ? 50 : 58;
+  let acc = 0;
+  const stops = Object.entries(counts).map(([k, v]) => { const a = acc; acc += v / n * 360; return `${CATEGORIES[k].color} ${a}deg ${acc}deg`; }).join(',');
+  return L.divIcon({
+    html: `<div class="cluster" style="width:${s}px;height:${s}px;background:conic-gradient(${stops})"><span>${n}</span></div>`,
+    className: '', iconSize: [s, s],
+  });
+}
+
+function buildPointLayers() {
+  state.cluster = L.markerClusterGroup({
+    showCoverageOnHover: false, maxClusterRadius: 55, spiderfyOnMaxZoom: true, chunkedLoading: true, iconCreateFunction: clusterIcon,
+  });
+  for (const [key, cat] of Object.entries(CATEGORIES)) {
+    const icon = L.divIcon({ html: `<div class="pin" style="background:${cat.color}"></div>`, className: '', iconSize: [14, 14] });
+    state.groups[key] = state.features[key].map(f => {
+      const [lon, lat] = f.geometry.coordinates;
+      const m = L.marker([lat, lon], { icon, title: f.properties.name });
+      m.feature = f;
+      m.bindPopup(() => popupHtml(f.properties, m.getLatLng()), { maxWidth: 300 });
+      return m;
     });
-    loader.classList.add('hidden');
-  } catch (e) {
-    loader.innerHTML = `Serveurs OpenStreetMap indisponibles (${escapeHtml(e.message)}). <a href="#" style="color:#9cc2ff" onclick="location.reload();return false">Réessayer</a>`;
   }
 }
 
+function renderMode() {
+  state.cluster.clearLayers();
+  map.removeLayer(state.cluster);
+  if (state.heat) { map.removeLayer(state.heat); state.heat = null; }
+  if (state.hex) { map.removeLayer(state.hex); state.hex = null; }
+  $('#hexSizeRow').hidden = state.mode !== 'hex';
+
+  if (state.mode === 'points') {
+    state.cluster.addLayers([...state.active].flatMap(k => state.groups[k]));
+    map.addLayer(state.cluster);
+  } else if (state.mode === 'heat') {
+    const pts = activeFeatures().map(f => [f.geometry.coordinates[1], f.geometry.coordinates[0], 0.6]);
+    state.heat = L.heatLayer(pts, { radius: 22, blur: 18, maxZoom: 15, gradient: { 0.2: '#2c3e9e', 0.4: '#4f5fd6', 0.6: '#d946ef', 0.8: '#fb7185', 1: '#fdba74' } }).addTo(map);
+  } else {
+    buildHex();
+  }
+  renderLegend();
+  updateKpis();
+  writeHash();
+}
+
+function buildHex() {
+  const side = Number($('#hexSize').value) / 1000;
+  const grid = turf.hexGrid([BBOX[1], BBOX[0], BBOX[3], BBOX[2]], side, { units: 'kilometers' });
+  const pts = activeFeatures();
+  for (const cell of grid.features) {
+    const [minX, minY, maxX, maxY] = turf.bbox(cell);
+    let n = 0;
+    for (const p of pts) {
+      const [x, y] = p.geometry.coordinates;
+      if (x < minX || x > maxX || y < minY || y > maxY) continue;
+      if (turf.booleanPointInPolygon(p, cell)) n++;
+    }
+    cell.properties.n = n;
+  }
+  grid.features = grid.features.filter(c => c.properties.n > 0);
+  const max = Math.max(1, ...grid.features.map(c => c.properties.n));
+  state.hexMax = max;
+  const color = n => HEX_RAMP[Math.min(HEX_RAMP.length - 1, Math.floor(Math.sqrt(n / max) * (HEX_RAMP.length - 1) + 1e-6))];
+  state.hex = L.geoJSON(grid, {
+    style: f => ({ color: 'rgba(255,255,255,.25)', weight: 0.6, fillColor: color(f.properties.n), fillOpacity: 0.72 }),
+    onEachFeature: (f, l) => {
+      l.bindTooltip(`<b>${f.properties.n}</b> équipement${f.properties.n > 1 ? 's' : ''}`, { sticky: true, className: 'measure-tip' });
+      l.on('mouseover', () => l.setStyle({ weight: 2, color: '#fff' }));
+      l.on('mouseout', () => state.hex && state.hex.resetStyle(l));
+    },
+  }).addTo(map);
+}
+
+function renderLegend() {
+  const el = $('#legend');
+  if (state.mode === 'points') {
+    el.innerHTML = `<b>Légende</b>${Object.entries(CATEGORIES).filter(([k]) => state.active.has(k)).map(([, c]) => `<div class="li"><i style="background:${c.color}"></i>${c.label}</div>`).join('')}`;
+  } else if (state.mode === 'heat') {
+    el.innerHTML = `<b>Densité (heatmap)</b><div class="ramp" style="background:linear-gradient(90deg,#2c3e9e,#4f5fd6,#d946ef,#fb7185,#fdba74)"></div><div class="ramp-lbl"><span>faible</span><span>forte</span></div>`;
+  } else {
+    el.innerHTML = `<b>Équipements / cellule</b><div class="ramp" style="background:linear-gradient(90deg,${HEX_RAMP.join(',')})"></div><div class="ramp-lbl"><span>1</span><span>${state.hexMax ?? ''}</span></div>`;
+  }
+}
+
+function renderLayerList() {
+  const box = $('#layers');
+  box.innerHTML = '';
+  for (const [key, c] of Object.entries(CATEGORIES)) {
+    const row = document.createElement('div');
+    row.className = `layer${state.active.has(key) ? '' : ' off'}`;
+    row.innerHTML = `<span class="sw" style="background:${c.color}22;color:${c.color}">${c.glyph}</span>
+      <span class="name">${c.label}</span><span class="count">${fmt(state.features[key].length)}</span><span class="tgl"></span>`;
+    row.addEventListener('click', () => {
+      state.active.has(key) ? state.active.delete(key) : state.active.add(key);
+      row.classList.toggle('off');
+      renderMode();
+      renderStats();
+      refreshAnalyses();
+    });
+    box.appendChild(row);
+  }
+}
+
+function renderBasemaps() {
+  const box = $('#basemaps');
+  box.innerHTML = Object.entries(BASEMAPS).map(([k, b]) =>
+    `<button class="bm${k === state.basemap ? ' on' : ''}" data-bm="${k}"><span style="background-image:url('${tileThumb(b.url)}')"></span><em>${b.label}</em></button>`).join('');
+  box.querySelectorAll('.bm').forEach(b => b.addEventListener('click', () => setBasemap(b.dataset.bm)));
+}
+function setBasemap(k) {
+  Object.values(baseLayers).forEach(l => map.removeLayer(l));
+  baseLayers[k].addTo(map).bringToBack();
+  state.basemap = k;
+  document.querySelectorAll('.bm').forEach(b => b.classList.toggle('on', b.dataset.bm === k));
+  writeHash();
+}
+
+function renderStats() {
+  const counts = Object.fromEntries(Object.keys(CATEGORIES).map(k => [k, state.features[k].length]));
+  const max = Math.max(1, ...Object.values(counts));
+  $('#stats').innerHTML = Object.entries(CATEGORIES).map(([k, c]) => `
+    <div class="bar"><span>${c.label}</span><div class="track"><div class="fill" style="width:${counts[k] / max * 100}%;background:${c.color}"></div></div><span class="n">${fmt(counts[k])}</span></div>`).join('');
+  $('#kpiTotal').textContent = fmt(activeFeatures().length);
+}
+
+function updateKpis() {
+  if (!state.all.length) return;
+  const b = map.getBounds();
+  const visible = activeFeatures().filter(f => b.contains([f.geometry.coordinates[1], f.geometry.coordinates[0]])).length;
+  const area = turf.area(turf.bboxPolygon([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()])) / 1e6;
+  const dens = visible / area;
+  $('#kpiVisible').textContent = fmt(visible);
+  $('#kpiDensity').textContent = dens.toLocaleString('fr-FR', { maximumFractionDigits: dens < 10 ? 1 : 0 });
+}
+
+// ---------------------------------------------------------------- Recherche
+function setupSearch() {
+  const input = $('#search'), list = $('#results');
+  const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  input.addEventListener('input', () => {
+    const q = norm(input.value.trim());
+    list.innerHTML = '';
+    if (q.length < 2) return;
+    state.all.filter(f => norm(f.properties.name).includes(q)).slice(0, 15).forEach(f => {
+      const c = CATEGORIES[f.properties.category];
+      const li = document.createElement('li');
+      li.innerHTML = `<span style="width:9px;height:9px;border-radius:50%;flex:none;background:${c.color}"></span>${esc(f.properties.name)}<small>${c.one}</small>`;
+      li.addEventListener('click', () => focusFeature(f));
+      list.appendChild(li);
+    });
+  });
+}
+function focusFeature(f) {
+  const key = f.properties.category;
+  if (!state.active.has(key)) { state.active.add(key); renderLayerList(); renderStats(); }
+  if (state.mode !== 'points') setMode('points'); else renderMode();
+  const marker = state.groups[key].find(m => m.feature === f);
+  state.cluster.zoomToShowLayer(marker, () => marker.openPopup());
+}
+
+// ---------------------------------------------------------------- Outils d'analyse
+const HINTS = {
+  proximity: 'Cliquez sur la carte : équipement le plus proche par thématique et comptage dans le rayon.',
+  measure: 'Cliquez pour ajouter des points, double-cliquez pour terminer la mesure.',
+  polygon: 'Dessinez un polygone (clic par sommet, clic sur le premier point pour fermer).',
+  circle: 'Cliquez-glissez pour tracer un cercle d\'étude.',
+};
+function setTool(tool) {
+  if (state.drawer) { state.drawer.disable(); state.drawer = null; }
+  state.tool = state.tool === tool ? null : tool;
+  document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === state.tool));
+  $('#toolHint').textContent = state.tool ? HINTS[state.tool] : 'Choisissez un outil puis cliquez sur la carte.';
+  map.getContainer().style.cursor = state.tool ? 'crosshair' : '';
+  if (state.tool === 'measure') { map.doubleClickZoom.disable(); clearMeasure(); $('#measureCard').hidden = false; }
+  else map.doubleClickZoom.enable();
+  const shape = { color: '#22d3ee', weight: 2, fillOpacity: 0.08 };
+  if (state.tool === 'polygon') { state.drawer = new L.Draw.Polygon(map, { shapeOptions: shape, showArea: true, metric: true }); state.drawer.enable(); }
+  if (state.tool === 'circle') { state.drawer = new L.Draw.Circle(map, { shapeOptions: shape, metric: true }); state.drawer.enable(); }
+}
+
+function runProximity(latlng) {
+  state.lastProx = latlng;
+  map.closePopup();
+  state.analysis.clearLayers();
+  if (state.zoneLayer) state.analysis.addLayer(state.zoneLayer);
+  const radius = Number($('#radius').value);
+  const origin = turf.point([latlng.lng, latlng.lat]);
+  const buffer = turf.circle(origin, radius / 1000, { steps: 96, units: 'kilometers' });
+  L.geoJSON(buffer, { style: { color: '#22d3ee', weight: 1.5, dashArray: '6 6', fillColor: '#22d3ee', fillOpacity: 0.06 }, interactive: false }).addTo(state.analysis);
+  L.circleMarker(latlng, { radius: 7, color: '#fff', weight: 3, fillColor: '#22d3ee', fillOpacity: 1 }).addTo(state.analysis);
+
+  const rows = [];
+  for (const key of state.active) {
+    const pts = state.features[key];
+    if (!pts.length) continue;
+    const c = CATEGORIES[key];
+    const nearest = turf.nearestPoint(origin, turf.featureCollection(pts));
+    const d = turf.distance(origin, nearest, { units: 'kilometers' }) * 1000;
+    const inR = pts.filter(p => turf.distance(origin, p, { units: 'kilometers' }) * 1000 <= radius).length;
+    const [lon, lat] = nearest.geometry.coordinates;
+    L.polyline([latlng, [lat, lon]], { color: c.color, weight: 2.5, opacity: 0.9, dashArray: '2 6', lineCap: 'round' }).addTo(state.analysis);
+    L.circleMarker([lat, lon], { radius: 9, color: c.color, weight: 2, fillOpacity: 0 }).addTo(state.analysis);
+    rows.push({ c, name: nearest.properties.name, id: nearest.properties.id, d, inR });
+  }
+  rows.sort((a, b) => a.d - b.d);
+  $('#proxCard').hidden = false;
+  $('#proxResults').innerHTML = rows.length ? rows.map((r, i) => `
+    <div class="prow"><span class="dot" style="background:${r.c.color}"></span><b data-i="${i}" title="${esc(r.name)}">${esc(r.name)}</b><span class="d">${fmtDist(r.d)}</span>
+    <small>${r.inR} ${(r.inR > 1 ? r.c.label : r.c.one).toLowerCase()} à moins de ${fmtDist(radius)}</small></div>`).join('')
+    : '<p class="hint">Activez au moins une thématique.</p>';
+  $('#proxResults').querySelectorAll('b[data-i]').forEach(b => b.addEventListener('click', () => focusFeature(state.all.find(f => f.properties.id === rows[b.dataset.i].id))));
+  switchTab('analysis');
+}
+window.runProximity = runProximity;
+
+function analyseZone(layer) {
+  if (state.zoneLayer) state.analysis.removeLayer(state.zoneLayer);
+  state.zoneLayer = layer.addTo(state.analysis);
+  state.zone = layer instanceof L.Circle
+    ? turf.circle([layer.getLatLng().lng, layer.getLatLng().lat], layer.getRadius() / 1000, { steps: 128, units: 'kilometers' })
+    : layer.toGeoJSON();
+  refreshZone();
+  setTool(state.tool); // désactive l'outil
+}
+function refreshZone() {
+  if (!state.zone) return;
+  const areaKm2 = turf.area(state.zone) / 1e6;
+  const counts = Object.keys(CATEGORIES).filter(k => state.active.has(k)).map(k => ({
+    c: CATEGORIES[k], n: turf.pointsWithinPolygon(turf.featureCollection(state.features[k]), state.zone).features.length,
+  }));
+  const total = counts.reduce((s, x) => s + x.n, 0);
+  const max = Math.max(1, ...counts.map(x => x.n));
+  $('#zoneCard').hidden = false;
+  $('#zoneMeta').innerHTML = `<span>Surface <b>${areaKm2.toLocaleString('fr-FR', { maximumFractionDigits: 2 })} km²</b></span><span>Total <b>${fmt(total)}</b></span><span>Densité <b>${(total / areaKm2).toLocaleString('fr-FR', { maximumFractionDigits: 1 })}/km²</b></span>`;
+  $('#zoneResults').innerHTML = counts.map(x => `<div class="bar"><span>${x.c.label}</span><div class="track"><div class="fill" style="width:${x.n / max * 100}%;background:${x.c.color}"></div></div><span class="n">${fmt(x.n)}</span></div>`).join('');
+  switchTab('analysis');
+}
+
+function measureClick(latlng) {
+  const m = state.measure;
+  m.pts.push(latlng);
+  m.markers.push(L.circleMarker(latlng, { radius: 4, color: '#fff', weight: 2, fillColor: '#22d3ee', fillOpacity: 1 }).addTo(state.analysis));
+  if (!m.line) m.line = L.polyline(m.pts, { color: '#22d3ee', weight: 3, dashArray: '8 6' }).addTo(state.analysis);
+  else m.line.setLatLngs(m.pts);
+  const total = m.pts.slice(1).reduce((s, p, i) => s + m.pts[i].distanceTo(p), 0);
+  $('#measureVal').textContent = fmtDist(total);
+  m.line.unbindTooltip().bindTooltip(fmtDist(total), { permanent: true, className: 'measure-tip', direction: 'right' }).openTooltip(latlng);
+}
+function clearMeasure() {
+  const m = state.measure;
+  if (m.line) state.analysis.removeLayer(m.line);
+  m.markers.forEach(x => state.analysis.removeLayer(x));
+  state.measure = { pts: [], line: null, markers: [] };
+  $('#measureVal').textContent = '0 m';
+}
+function refreshAnalyses() {
+  if (state.lastProx && !$('#proxCard').hidden) runProximity(state.lastProx);
+  refreshZone();
+}
+
+// ---------------------------------------------------------------- Export & permalien
+function exportSet() {
+  const feats = activeFeatures();
+  return state.zone ? turf.pointsWithinPolygon(turf.featureCollection(feats), state.zone).features : feats;
+}
+function download(name, content, type) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([content], { type })), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function exportGeojson() {
+  const f = exportSet();
+  download('equipements_casablanca.geojson', JSON.stringify(turf.featureCollection(f), null, 2), 'application/geo+json');
+  toast(`${fmt(f.length)} entités exportées en GeoJSON`);
+}
+function exportCsv() {
+  const f = exportSet();
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = ['categorie;nom;adresse;telephone;horaires;latitude;longitude;osm_id',
+    ...f.map(x => { const p = x.properties, [lon, lat] = x.geometry.coordinates; return [CATEGORIES[p.category].one, p.name, p.address, p.phone, p.opening, lat, lon, p.id].map(q).join(';'); })];
+  download('equipements_casablanca.csv', '﻿' + lines.join('\n'), 'text/csv');
+  toast(`${fmt(f.length)} lignes exportées en CSV`);
+}
+function writeHash() {
+  if (!state.ready) return;
+  const c = map.getCenter();
+  history.replaceState(null, '', `#${map.getZoom()}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}/${[...state.active].join(',')}/${state.mode}/${state.basemap}`);
+}
+function readHash() {
+  const [z, lat, lng, layers, mode, bm] = location.hash.slice(1).split('/');
+  if (z && lat && lng && !isNaN(+lat)) map.setView([+lat, +lng], +z);
+  if (layers) state.active = new Set(layers.split(',').filter(k => CATEGORIES[k]));
+  if (['points', 'heat', 'hex'].includes(mode)) state.mode = mode;
+  if (BASEMAPS[bm]) state.basemap = bm;
+}
+
+// ---------------------------------------------------------------- Interface
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('active', p.id === `pane-${name}`));
+}
+function setMode(mode) {
+  state.mode = mode;
+  document.querySelectorAll('#viewMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  renderMode();
+}
+
+function setupUi() {
+  document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+  document.querySelectorAll('#viewMode button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+  document.querySelectorAll('.tool').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+  $('#hexSize').addEventListener('input', e => { $('#hexSizeVal').textContent = `${fmt(e.target.value)} m`; });
+  $('#hexSize').addEventListener('change', () => renderMode());
+  $('#radius').addEventListener('input', e => { $('#radiusVal').textContent = fmtDist(+e.target.value); if (state.lastProx) runProximity(state.lastProx); });
+  document.querySelectorAll('[data-clear]').forEach(b => b.addEventListener('click', () => {
+    const card = b.closest('.card'); card.hidden = true;
+    if (card.id === 'proxCard') { state.lastProx = null; state.analysis.clearLayers(); if (state.zoneLayer) state.analysis.addLayer(state.zoneLayer); }
+    if (card.id === 'zoneCard') { state.zone = null; if (state.zoneLayer) state.analysis.removeLayer(state.zoneLayer); state.zoneLayer = null; }
+    if (card.id === 'measureCard') clearMeasure();
+  }));
+  $('#exportGeojson').addEventListener('click', exportGeojson);
+  $('#exportCsv').addEventListener('click', exportCsv);
+  $('#permalink').addEventListener('click', async () => {
+    writeHash();
+    try { await navigator.clipboard.writeText(location.href); toast('Lien de la vue copié'); } catch { toast(location.href); }
+  });
+  $('#collapse').addEventListener('click', () => $('#panel').classList.toggle('collapsed'));
+  $('#zoomIn').addEventListener('click', () => map.zoomIn());
+  $('#zoomOut').addEventListener('click', () => map.zoomOut());
+  $('#home').addEventListener('click', () => map.flyTo(HOME.center, HOME.zoom, { duration: 0.8 }));
+  $('#locate').addEventListener('click', () => map.locate({ setView: true, maxZoom: 16 }));
+  $('#fullscreen').addEventListener('click', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.());
+  map.on('locationfound', e => { runProximity(e.latlng); L.circle(e.latlng, { radius: e.accuracy, color: '#22d3ee', weight: 1, fillOpacity: 0.1 }).addTo(state.analysis); });
+  map.on('locationerror', () => toast('Localisation indisponible'));
+  map.on('mousemove', e => { $('#coords').textContent = `${Math.abs(e.latlng.lat).toFixed(5)}° ${e.latlng.lat >= 0 ? 'N' : 'S'}, ${Math.abs(e.latlng.lng).toFixed(5)}° ${e.latlng.lng >= 0 ? 'E' : 'O'}`; });
+  map.on('moveend', () => { updateKpis(); writeHash(); });
+  map.on('click', e => {
+    if (state.tool === 'proximity') runProximity(e.latlng);
+    else if (state.tool === 'measure') measureClick(e.latlng);
+  });
+  map.on('dblclick', () => { if (state.tool === 'measure') setTool('measure'); });
+  map.on(L.Draw.Event.CREATED, e => analyseZone(e.layer));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && state.tool) setTool(state.tool); });
+}
+
+// ---------------------------------------------------------------- Démarrage
+async function init() {
+  readHash();
+  setBasemap(state.basemap);
+  renderBasemaps();
+  setupUi();
+  document.querySelectorAll('#viewMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
+  try {
+    const elements = await loadData();
+    state.features = toFeatures(elements);
+    state.all = Object.values(state.features).flat();
+    buildPointLayers();
+    renderLayerList();
+    renderStats();
+    setupSearch();
+    state.ready = true;
+    renderMode();
+    $('#source').textContent = `© contributeurs OpenStreetMap (ODbL), via l'API Overpass${state.updated ? ` – instantané du ${new Date(state.updated).toLocaleDateString('fr-FR')}` : ' – données en direct'}.`;
+    $('#loader').classList.add('hidden');
+  } catch (e) {
+    $('#loader').querySelector('.spinner').style.display = 'none';
+    $('#loaderMsg').innerHTML = `Serveurs indisponibles (${esc(e.message)}). <a href="#" style="color:#9cb8ff" onclick="location.reload();return false">Réessayer</a>`;
+  }
+}
 init();

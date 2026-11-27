@@ -4,17 +4,29 @@ Carte web interactive des équipements de santé et d'éducation de Casablanca (
 
 ## Fonctionnalités
 
-- **Données OSM en direct** : requête Overpass API sur l'emprise de Casablanca, avec bascule automatique entre trois serveurs. Un instantané local (`data/equipements.json`, généré par `scripts/update_data.py`) est utilisé en priorité s'il est présent.
-- **5 couches thématiques** activables, avec regroupement des points (clustering) coloré par catégorie.
-- **Recherche** par nom, avec zoom automatique et fiche d'information (adresse, téléphone, horaires, lien OSM).
-- **Analyse de proximité** (Turf.js) : un clic sur la carte calcule l'équipement le plus proche de chaque couche active, la distance, et le nombre d'équipements dans un rayon réglable (250 m à 3 km).
-- **Statistiques** par catégorie.
-- **Export GeoJSON** des couches actives, réutilisable dans QGIS.
-- Deux fonds de carte (OSM, Carto clair), échelle métrique, interface responsive (mobile).
+**Cartographie**
+- 5 thématiques activables (hôpitaux, cliniques, pharmacies, écoles, universités) avec compteurs.
+- Trois représentations : points regroupés (clusters en anneau montrant la répartition par thématique), **heatmap** de densité et **grille hexagonale** (taille de cellule réglable, 300 m à 1,5 km).
+- Quatre fonds de carte : sombre, clair, OpenStreetMap, satellite (Esri).
+- Légende dynamique, échelle métrique, coordonnées du curseur.
+
+**Analyse spatiale (Turf.js)**
+- **Proximité** : équipement le plus proche par thématique, distance, et comptage dans un rayon réglable (250 m à 3 km).
+- **Zone d'étude** : polygone libre ou cercle dessiné sur la carte → surface, effectifs par thématique, densité au km².
+- **Mesure** de distance multi-segments.
+- **Géolocalisation** de l'utilisateur avec analyse de proximité automatique.
+- Indicateurs en direct : total, équipements dans la vue, densité dans la vue.
+
+**Données**
+- Recherche par nom (insensible aux accents) avec zoom et fiche détaillée (adresse, téléphone, horaires, itinéraire, lien OSM).
+- Export **GeoJSON** et **CSV** (filtrés par thématiques actives et zone d'étude).
+- **Permalien** : la vue (zoom, centre, couches, représentation, fond) est encodée dans l'URL.
+- Données OpenStreetMap en direct (Overpass API, bascule automatique entre trois serveurs) ou instantané local `data/equipements.json`.
+- Interface responsive (panneau en tiroir sur mobile).
 
 ## Stack
 
-Leaflet 1.9 · Leaflet.markercluster · Turf.js · Overpass API · Python · HTML/CSS/JavaScript sans framework ni build.
+Leaflet 1.9 · Leaflet.markercluster · Leaflet.heat · Leaflet.draw · Turf.js · Overpass API · Python · HTML/CSS/JavaScript sans framework ni build.
 
 ## Lancer le projet
 

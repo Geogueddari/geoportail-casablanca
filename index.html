@@ -4,52 +4,153 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Géoportail des équipements – Casablanca</title>
+  <meta name="description" content="Géoportail interactif des équipements de santé et d'éducation de Casablanca : couches, heatmap, densité hexagonale, analyse de proximité, zone d'étude, mesure et export.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
-  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <aside id="panel">
-    <header>
-      <h1>Équipements de Casablanca</h1>
-      <p class="sub">Santé et éducation – données OpenStreetMap en temps réel</p>
+  <div id="map" aria-label="Carte interactive"></div>
+
+  <!-- Panneau principal -->
+  <aside id="panel" class="glass">
+    <header class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+      </div>
+      <div>
+        <h1>Géoportail Casablanca</h1>
+        <p>Équipements de santé &amp; d'éducation</p>
+      </div>
+      <button id="collapse" class="icon-btn" title="Réduire le panneau" aria-label="Réduire le panneau">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg>
+      </button>
     </header>
 
-    <section>
-      <label for="search" class="lbl">Rechercher un équipement</label>
-      <input id="search" type="search" placeholder="Nom, ex. CHU Ibn Rochd" autocomplete="off">
-      <ul id="results"></ul>
-    </section>
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-val" id="kpiTotal">–</span><span class="kpi-lbl">équipements</span></div>
+      <div class="kpi"><span class="kpi-val" id="kpiVisible">–</span><span class="kpi-lbl">dans la vue</span></div>
+      <div class="kpi"><span class="kpi-val" id="kpiDensity">–</span><span class="kpi-lbl">par km² (vue)</span></div>
+    </div>
 
-    <section>
-      <span class="lbl">Couches</span>
-      <div id="layers"></div>
-    </section>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="layers" role="tab">Couches</button>
+      <button class="tab" data-tab="analysis" role="tab">Analyse</button>
+      <button class="tab" data-tab="data" role="tab">Données</button>
+    </nav>
 
-    <section>
-      <span class="lbl">Analyse de proximité</span>
-      <p class="hint">Cliquez sur la carte : l'outil trouve l'équipement le plus proche de chaque couche active et compte les équipements dans le rayon choisi.</p>
-      <div id="nearest" class="nearest empty">Aucun point sélectionné.</div>
-      <label class="radius">Rayon <input id="radius" type="range" min="250" max="3000" step="250" value="1000"> <output id="radiusVal">1 000 m</output></label>
-    </section>
+    <div class="tab-body">
+      <!-- COUCHES -->
+      <section class="pane active" id="pane-layers">
+        <div class="search">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 9.5 16a6.5 6.5 0 0 0 4.2-1.6l.3.3v.8l5 5 1.5-1.5-5-5Zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14Z"/></svg>
+          <input id="search" type="search" placeholder="Rechercher un équipement…" autocomplete="off">
+        </div>
+        <ul id="results" class="results"></ul>
 
-    <section>
-      <span class="lbl">Statistiques</span>
-      <div id="stats"></div>
-    </section>
+        <h2>Thématiques</h2>
+        <div id="layers" class="layer-list"></div>
 
-    <footer>
-      <button id="export" type="button">Exporter en GeoJSON</button>
-      <p class="credits">Données © contributeurs OpenStreetMap (ODbL) · Overpass API · Leaflet · Turf.js</p>
-    </footer>
+        <h2>Représentation</h2>
+        <div class="segmented" id="viewMode">
+          <button data-mode="points" class="on">Points</button>
+          <button data-mode="heat">Heatmap</button>
+          <button data-mode="hex">Hexagones</button>
+        </div>
+        <label class="slider-row" id="hexSizeRow" hidden>Taille des cellules
+          <input id="hexSize" type="range" min="300" max="1500" step="100" value="700"><output id="hexSizeVal">700 m</output>
+        </label>
+
+        <h2>Fond de carte</h2>
+        <div class="basemaps" id="basemaps"></div>
+      </section>
+
+      <!-- ANALYSE -->
+      <section class="pane" id="pane-analysis">
+        <h2>Outils</h2>
+        <div class="tools">
+          <button class="tool" data-tool="proximity"><span class="ti">◎</span>Proximité</button>
+          <button class="tool" data-tool="measure"><span class="ti">↔</span>Mesure</button>
+          <button class="tool" data-tool="polygon"><span class="ti">⬠</span>Zone libre</button>
+          <button class="tool" data-tool="circle"><span class="ti">◯</span>Zone cercle</button>
+        </div>
+        <p class="hint" id="toolHint">Choisissez un outil puis cliquez sur la carte.</p>
+
+        <div class="card" id="proxCard" hidden>
+          <div class="card-head"><b>Analyse de proximité</b><button class="link" data-clear>Effacer</button></div>
+          <label class="slider-row">Rayon <input id="radius" type="range" min="250" max="3000" step="250" value="1000"><output id="radiusVal">1 000 m</output></label>
+          <div id="proxResults" class="rows"></div>
+        </div>
+
+        <div class="card" id="zoneCard" hidden>
+          <div class="card-head"><b>Zone d'étude</b><button class="link" data-clear>Effacer</button></div>
+          <div class="zone-meta" id="zoneMeta"></div>
+          <div id="zoneResults" class="bars"></div>
+        </div>
+
+        <div class="card" id="measureCard" hidden>
+          <div class="card-head"><b>Mesure</b><button class="link" data-clear>Effacer</button></div>
+          <p class="measure-val" id="measureVal">0 m</p>
+          <p class="hint">Cliquez pour ajouter des sommets, double-clic pour terminer.</p>
+        </div>
+      </section>
+
+      <!-- DONNÉES -->
+      <section class="pane" id="pane-data">
+        <h2>Répartition</h2>
+        <div id="stats" class="bars"></div>
+
+        <h2>Export</h2>
+        <div class="btn-row">
+          <button class="btn" id="exportGeojson">GeoJSON</button>
+          <button class="btn" id="exportCsv">CSV</button>
+          <button class="btn ghost" id="permalink">Copier le lien</button>
+        </div>
+        <p class="hint">L'export porte sur les thématiques actives (et sur la zone d'étude si elle est dessinée).</p>
+
+        <h2>Source</h2>
+        <p class="source" id="source">© contributeurs OpenStreetMap (ODbL), via l'API Overpass.</p>
+        <p class="source">Leaflet · Turf.js · Leaflet.markercluster · Leaflet.heat · Leaflet.draw</p>
+      </section>
+    </div>
   </aside>
 
-  <main id="map" aria-label="Carte interactive"></main>
-  <div id="loader">Chargement des données OpenStreetMap…</div>
+  <!-- Outils carte -->
+  <div class="map-tools glass">
+    <button class="icon-btn" id="zoomIn" title="Zoom avant" aria-label="Zoom avant">+</button>
+    <button class="icon-btn" id="zoomOut" title="Zoom arrière" aria-label="Zoom arrière">−</button>
+    <span class="sep"></span>
+    <button class="icon-btn" id="home" title="Vue d'ensemble" aria-label="Vue d'ensemble">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3z"/></svg></button>
+    <button class="icon-btn" id="locate" title="Me localiser" aria-label="Me localiser">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm9 3h-2.1A7 7 0 0 0 13 5.1V3h-2v2.1A7 7 0 0 0 5.1 11H3v2h2.1a7 7 0 0 0 5.9 5.9V21h2v-2.1a7 7 0 0 0 5.9-5.9H21v-2Zm-9 6a5 5 0 1 1 0-10 5 5 0 0 1 0 10Z"/></svg></button>
+    <button class="icon-btn" id="fullscreen" title="Plein écran" aria-label="Plein écran">
+      <svg viewBox="0 0 24 24" width="18" height="18"><path fill="currentColor" d="M7 14H5v5h5v-2H7v-3Zm-2-4h2V7h3V5H5v5Zm12 7h-3v2h5v-5h-2v3ZM14 5v2h3v3h2V5h-5Z"/></svg></button>
+  </div>
+
+  <!-- Légende + coordonnées -->
+  <div class="legend glass" id="legend"></div>
+  <div class="coords glass mono" id="coords">33.57300° N, 7.59000° O</div>
+
+  <!-- Chargement -->
+  <div id="loader" class="loader">
+    <div class="loader-card glass">
+      <div class="spinner"></div>
+      <div>
+        <b>Chargement des données OpenStreetMap</b>
+        <p id="loaderMsg">Connexion à l'API Overpass…</p>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
   <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
   <script src="app.js"></script>
 </body>
