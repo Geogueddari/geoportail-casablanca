@@ -22,11 +22,12 @@ const QUERY = `[out:json][timeout:90][bbox:${BBOX.join(',')}];
 (node["amenity"~"^(hospital|clinic|doctors|pharmacy|school|university|college)$"];
  way["amenity"~"^(hospital|clinic|doctors|pharmacy|school|university|college)$"];);
 out center tags qt;`;
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
 const BASEMAPS = {
-  dark:      { label: 'Sombre',    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', attr: '© OpenStreetMap © CARTO' },
-  light:     { label: 'Clair',     url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', attr: '© OpenStreetMap © CARTO' },
-  osm:       { label: 'OSM',       url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', attr: '© OpenStreetMap' },
-  satellite: { label: 'Satellite', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', attr: 'Imagerie © Esri, Maxar' },
+  dark:      { label: 'Sombre',    url: `${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, labels: `${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, attr: 'Fond © Esri, HERE, OpenStreetMap', maxNative: 16 },
+  light:     { label: 'Clair',     url: `${ESRI}/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`, labels: `${ESRI}/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, attr: 'Fond © Esri, HERE, OpenStreetMap', maxNative: 16 },
+  osm:       { label: 'OSM',       url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attr: '© OpenStreetMap', maxNative: 19 },
+  satellite: { label: 'Satellite', url: `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, labels: `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`, attr: 'Imagerie © Esri, Maxar', maxNative: 19 },
 };
 const HEX_RAMP = ['#1e2a5a', '#2c3e9e', '#4f5fd6', '#8a5cf6', '#d946ef', '#fb7185', '#fdba74'];
 
@@ -41,8 +42,14 @@ const state = {
 // ---------------------------------------------------------------- Carte
 const map = L.map('map', { zoomControl: false, attributionControl: true, preferCanvas: true }).setView(HOME.center, HOME.zoom);
 L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
-const baseLayers = Object.fromEntries(Object.entries(BASEMAPS).map(([k, b]) =>
-  [k, L.tileLayer(b.url, { maxZoom: 19, attribution: b.attr })]));
+map.createPane('labels');
+map.getPane('labels').style.zIndex = 450;
+map.getPane('labels').style.pointerEvents = 'none';
+const baseLayers = Object.fromEntries(Object.entries(BASEMAPS).map(([k, b]) => {
+  const layers = [L.tileLayer(b.url, { maxZoom: 19, maxNativeZoom: b.maxNative, attribution: b.attr })];
+  if (b.labels) layers.push(L.tileLayer(b.labels, { maxZoom: 19, maxNativeZoom: b.maxNative, pane: 'labels' }));
+  return [k, L.layerGroup(layers)];
+}));
 state.analysis = L.layerGroup().addTo(map);
 
 // ---------------------------------------------------------------- Utilitaires
@@ -58,7 +65,7 @@ function tileThumb(url) {
   const z = 12, lat = HOME.center[0] * Math.PI / 180, n = 2 ** z;
   const x = Math.floor((HOME.center[1] + 180) / 360 * n);
   const y = Math.floor((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * n);
-  return url.replace('{s}', 'a').replace('{z}', z).replace('{x}', x).replace('{y}', y).replace('{r}', '');
+  return url.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 }
 function categorize(amenity) {
   for (const [k, c] of Object.entries(CATEGORIES)) if (c.match(amenity)) return k;
@@ -260,7 +267,7 @@ function renderBasemaps() {
 }
 function setBasemap(k) {
   Object.values(baseLayers).forEach(l => map.removeLayer(l));
-  baseLayers[k].addTo(map).bringToBack();
+  baseLayers[k].addTo(map);
   state.basemap = k;
   document.querySelectorAll('.bm').forEach(b => b.classList.toggle('on', b.dataset.bm === k));
   writeHash();
