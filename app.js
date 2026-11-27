@@ -541,7 +541,7 @@ async function loadBoundary() {
   } catch (e) { /* pas de contour */ }
 }
 function fitPad() {
-  const left = document.body.classList.contains('collapsed') || window.innerWidth < 760 ? 30 : 410;
+  const left = document.body.classList.contains('collapsed') || window.innerWidth < 1100 ? 30 : 410;
   return { paddingTopLeft: [left, 30], paddingBottomRight: [30, window.innerWidth < 760 ? window.innerHeight * 0.5 : 30] };
 }
 const inCasa = ll => !state.boundaryOuter || turf.booleanPointInPolygon(turf.point([ll.lng, ll.lat]), state.boundaryOuter);
