@@ -34,7 +34,7 @@ const HEX_RAMP = ['#1e2a5a', '#2c3e9e', '#4f5fd6', '#8a5cf6', '#d946ef', '#fb718
 // ---------------------------------------------------------------- État
 const state = {
   features: {}, all: [], groups: {}, active: new Set(Object.keys(CATEGORIES)),
-  mode: 'points', basemap: 'dark', tool: null, updated: null, ready: false,
+  mode: 'points', basemap: 'osm', tool: null, updated: null, ready: false,
   heat: null, hex: null, hexMax: null, zone: null, zoneLayer: null, drawer: null,
   analysis: null, measure: { pts: [], line: null, markers: [] }, lastProx: null,
 };
@@ -327,6 +327,7 @@ function setTool(tool) {
   if (state.drawer) { state.drawer.disable(); state.drawer = null; }
   state.tool = state.tool === tool ? null : tool;
   document.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === state.tool));
+  document.querySelectorAll('.rail-btn[data-rail-tool]').forEach(b => b.classList.toggle('on', b.dataset.railTool === state.tool));
   $('#toolHint').textContent = state.tool ? HINTS[state.tool] : 'Choisissez un outil puis cliquez sur la carte.';
   map.getContainer().style.cursor = state.tool ? 'crosshair' : '';
   if (state.tool === 'measure') { map.doubleClickZoom.disable(); clearMeasure(); $('#measureCard').hidden = false; }
@@ -481,7 +482,14 @@ function setupUi() {
     writeHash();
     try { await navigator.clipboard.writeText(location.href); toast('Lien de la vue copié'); } catch { toast(location.href); }
   });
-  $('#collapse').addEventListener('click', () => $('#panel').classList.toggle('collapsed'));
+  const setCollapsed = on => {
+    $('#panel').classList.toggle('collapsed', on);
+    document.body.classList.toggle('collapsed', on);
+    setTimeout(() => map.invalidateSize(), 350);
+  };
+  $('#collapse').addEventListener('click', () => setCollapsed(true));
+  document.querySelectorAll('.rail-btn[data-open]').forEach(b => b.addEventListener('click', () => { switchTab(b.dataset.open); setCollapsed(false); }));
+  document.querySelectorAll('.rail-btn[data-rail-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.railTool)));
   $('#zoomIn').addEventListener('click', () => map.zoomIn());
   $('#zoomOut').addEventListener('click', () => map.zoomOut());
   $('#home').addEventListener('click', () => map.flyTo(HOME.center, HOME.zoom, { duration: 0.8 }));

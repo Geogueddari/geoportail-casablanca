@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
   <div id="map" aria-label="Carte interactive"></div>
@@ -118,6 +118,33 @@
     </div>
   </aside>
 
+  <!-- Barre d'icônes (panneau replié) -->
+  <nav id="rail" class="rail glass" aria-label="Navigation rapide">
+    <button class="rail-btn rail-logo" data-open="layers" data-tip="Ouvrir le panneau" aria-label="Ouvrir le panneau">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>
+    </button>
+    <span class="rail-sep"></span>
+    <button class="rail-btn" data-open="layers" data-tip="Couches" aria-label="Couches">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="m12 16.5-7.4-5.8L3 12l9 7 9-7-1.6-1.3L12 16.5ZM12 14l7.4-5.7L21 7l-9-7-9 7 1.6 1.3L12 14Z" transform="translate(0 2)"/></svg>
+    </button>
+    <button class="rail-btn" data-open="analysis" data-tip="Analyse" aria-label="Analyse">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 13h2v7H3v-7Zm4-5h2v12H7V8Zm4 3h2v9h-2v-9Zm4-7h2v16h-2V4Zm4 9h2v7h-2v-7Z"/></svg>
+    </button>
+    <button class="rail-btn" data-open="data" data-tip="Données &amp; export" aria-label="Données">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 3C7.6 3 4 4.3 4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6c0-1.7-3.6-3-8-3Zm6 15c-.4.4-2.6 1-6 1s-5.6-.6-6-1v-2.3c1.5.8 3.7 1.3 6 1.3s4.5-.5 6-1.3V18Zm0-4.5c-.4.4-2.6 1-6 1s-5.6-.6-6-1v-2.3c1.5.8 3.7 1.3 6 1.3s4.5-.5 6-1.3v2.3ZM12 9C8.6 9 6.4 8.4 6 8V6.1C6.5 5.7 8.6 5 12 5s5.5.7 6 1.1V8c-.4.4-2.6 1-6 1Z"/></svg>
+    </button>
+    <span class="rail-sep"></span>
+    <button class="rail-btn" data-rail-tool="proximity" data-tip="Proximité" aria-label="Outil proximité">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm0-13a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm0 8a3 3 0 1 1 0-6 3 3 0 0 1 0 6Z"/></svg>
+    </button>
+    <button class="rail-btn" data-rail-tool="measure" data-tip="Mesure" aria-label="Outil mesure">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M21.7 7.3 16.7 2.3a1 1 0 0 0-1.4 0L2.3 15.3a1 1 0 0 0 0 1.4l5 5a1 1 0 0 0 1.4 0l13-13a1 1 0 0 0 0-1.4ZM8 19.6 4.4 16 6 14.4l1.3 1.3 1.4-1.4-1.3-1.3L9 11.4l2.3 2.3 1.4-1.4-2.3-2.3L12 8.4l1.3 1.3 1.4-1.4L13.4 7 16 4.4 19.6 8 8 19.6Z"/></svg>
+    </button>
+    <button class="rail-btn" data-rail-tool="polygon" data-tip="Zone d'étude" aria-label="Outil zone d'étude">
+      <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 2 2 9.2 5.8 21h12.4L22 9.2 12 2Zm4.7 17H7.3L4.4 10l7.6-5.5 7.6 5.5-2.9 9Z"/></svg>
+    </button>
+  </nav>
+
   <!-- Outils carte -->
   <div class="map-tools glass">
     <button class="icon-btn" id="zoomIn" title="Zoom avant" aria-label="Zoom avant">+</button>
@@ -152,6 +179,6 @@
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
   <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
