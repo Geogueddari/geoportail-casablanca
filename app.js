@@ -38,7 +38,8 @@ const state = {
   heat: null, hex: null, hexMax: null, zone: null, zoneLayer: null, drawer: null,
   analysis: null, measure: { pts: [], line: null, markers: [] }, lastProx: null,
   route: { start: null, end: null, startName: '', endName: '', profile: 'car', layer: null, markers: {}, awaitLocate: false, req: 0 },
-  boundaryLayer: null, boundaryOuter: null,
+  boundaryLayer: null, boundaryOuter: null, districts: null, districtLayer: null, coverage: null, compare: null,
+  lang: (() => { try { return localStorage.getItem('gp-lang') || 'fr'; } catch { return 'fr'; } })(),
 };
 
 // ---------------------------------------------------------------- Carte
@@ -188,6 +189,7 @@ function renderMode() {
   map.removeLayer(state.cluster);
   if (state.heat) { map.removeLayer(state.heat); state.heat = null; }
   if (state.hex) { map.removeLayer(state.hex); state.hex = null; }
+  if (state.districtLayer) { map.removeLayer(state.districtLayer); state.districtLayer = null; }
   $('#hexSizeRow').hidden = state.mode !== 'hex';
 
   if (state.mode === 'points') {
@@ -196,6 +198,8 @@ function renderMode() {
   } else if (state.mode === 'heat') {
     const pts = activeFeatures().map(f => [f.geometry.coordinates[1], f.geometry.coordinates[0], 0.6]);
     state.heat = L.heatLayer(pts, { radius: 22, blur: 18, maxZoom: 15, gradient: { 0.2: '#2c3e9e', 0.4: '#4f5fd6', 0.6: '#d946ef', 0.8: '#fb7185', 1: '#fdba74' } }).addTo(map);
+  } else if (state.mode === 'district') {
+    buildDistricts();
   } else {
     buildHex();
   }
@@ -234,13 +238,18 @@ function buildHex() {
 
 function renderLegend() {
   const el = $('#legend');
+  let html;
   if (state.mode === 'points') {
-    el.innerHTML = `<b>Légende</b>${Object.entries(CATEGORIES).filter(([k]) => state.active.has(k)).map(([, c]) => `<div class="li"><i style="background:${c.color}"></i>${c.label}</div>`).join('')}`;
+    html = `<b>${T('legend')}</b>${Object.entries(CATEGORIES).filter(([k]) => state.active.has(k)).map(([, c]) => `<div class="li"><i style="background:${c.color}"></i>${c.label}</div>`).join('')}`;
   } else if (state.mode === 'heat') {
-    el.innerHTML = `<b>Densité (heatmap)</b><div class="ramp" style="background:linear-gradient(90deg,#2c3e9e,#4f5fd6,#d946ef,#fb7185,#fdba74)"></div><div class="ramp-lbl"><span>faible</span><span>forte</span></div>`;
+    html = `<b>${T('heatLegend')}</b><div class="ramp" style="background:linear-gradient(90deg,#2c3e9e,#4f5fd6,#d946ef,#fb7185,#fdba74)"></div><div class="ramp-lbl"><span>${T('low')}</span><span>${T('high')}</span></div>`;
+  } else if (state.mode === 'district') {
+    html = `<b>${T('districtLegend')}</b><div class="ramp" style="background:linear-gradient(90deg,${DIST_RAMP.join(',')})"></div><div class="ramp-lbl"><span>${fmtNum(state.distMin ?? 0)}</span><span>${fmtNum(state.distMax ?? 0)}</span></div>`;
   } else {
-    el.innerHTML = `<b>Équipements / cellule</b><div class="ramp" style="background:linear-gradient(90deg,${HEX_RAMP.join(',')})"></div><div class="ramp-lbl"><span>1</span><span>${state.hexMax ?? ''}</span></div>`;
+    html = `<b>${T('hexLegend')}</b><div class="ramp" style="background:linear-gradient(90deg,${HEX_RAMP.join(',')})"></div><div class="ramp-lbl"><span>1</span><span>${state.hexMax ?? ''}</span></div>`;
   }
+  if (state.coverage) html += `<div class="legend-sep"></div><b>${T('coverage')}</b><div class="li"><i class="sq" style="background:#22c55e"></i>≤ ${fmtDist(state.coverage.dist)}</div><div class="li"><i class="sq" style="background:#ef4444"></i>&gt; ${fmtDist(state.coverage.dist)}</div>`;
+  el.innerHTML = html;
 }
 
 function renderLayerList() {
@@ -282,6 +291,7 @@ function renderStats() {
   $('#stats').innerHTML = Object.entries(CATEGORIES).map(([k, c]) => `
     <div class="bar"><span>${c.label}</span><div class="track"><div class="fill" style="width:${counts[k] / max * 100}%;background:${c.color}"></div></div><span class="n">${fmt(counts[k])}</span></div>`).join('');
   $('#kpiTotal').textContent = fmt(activeFeatures().length);
+  renderDistrictTable();
 }
 
 function updateKpis() {
@@ -453,7 +463,7 @@ function readHash() {
   const [z, lat, lng, layers, mode, bm] = location.hash.slice(1).split('/');
   if (z && lat && lng && !isNaN(+lat)) map.setView([+lat, +lng], +z);
   if (layers) state.active = new Set(layers.split(',').filter(k => CATEGORIES[k]));
-  if (['points', 'heat', 'hex'].includes(mode)) state.mode = mode;
+  if (['points', 'heat', 'hex', 'district'].includes(mode)) state.mode = mode;
   if (BASEMAPS[bm]) state.basemap = bm;
 }
 
@@ -686,6 +696,277 @@ function stepIcon(st) {
   return '↑';
 }
 
+// ---------------------------------------------------------------- Arrondissements
+const DIST_RAMP = ['#e0ecff', '#a9c6ff', '#6f9bff', '#4f6ff0', '#4338ca', '#2e1a8a'];
+const fmtNum = n => Number(n).toLocaleString(LOCALE(), { maximumFractionDigits: n < 10 ? 1 : 0 });
+
+async function loadDistricts() {
+  try {
+    const res = await fetch('data/arrondissements.geojson');
+    if (!res.ok) return;
+    const fc = await res.json();
+    fc.features.forEach(f => { f.properties.area = turf.area(f) / 1e6; });
+    state.districts = fc;
+  } catch (e) { /* facultatif */ }
+}
+
+function districtStats() {
+  if (!state.districts) return [];
+  const pts = turf.featureCollection(activeFeatures());
+  return state.districts.features.map(d => {
+    const n = turf.pointsWithinPolygon(pts, d).features.length;
+    return { f: d, name: d.properties.name, n, area: d.properties.area, dens: n / d.properties.area };
+  });
+}
+
+function buildDistricts() {
+  const stats = districtStats();
+  if (!stats.length) { toast(T('noDistricts')); return; }
+  const vals = stats.map(s => s.dens).sort((a, b) => a - b);
+  state.distMin = vals[0]; state.distMax = vals[vals.length - 1];
+  // classes par quantiles
+  const breaks = DIST_RAMP.map((_, i) => vals[Math.floor(i / DIST_RAMP.length * vals.length)]);
+  const color = v => DIST_RAMP[breaks.filter(b => v >= b).length - 1] || DIST_RAMP[0];
+  state.districtLayer = L.layerGroup(stats.map(s => L.geoJSON(s.f, {
+    style: { color: '#ffffff', weight: 1.5, fillColor: color(s.dens), fillOpacity: 0.7 },
+    onEachFeature: (f, l) => {
+      l.bindTooltip(`<b>${esc(s.name)}</b><br>${fmt(s.n)} ${T('facilities')} · ${fmtNum(s.dens)} / km²`, { sticky: true, className: 'measure-tip' });
+      l.on('mouseover', () => l.setStyle({ weight: 3, color: '#111827' }));
+      l.on('mouseout', () => l.setStyle({ weight: 1.5, color: '#ffffff' }));
+      l.on('click', () => map.fitBounds(l.getBounds(), { padding: [40, 40] }));
+    },
+  }))).addTo(map);
+  // étiquettes
+  stats.forEach(s => {
+    const c = turf.pointOnFeature(s.f).geometry.coordinates;
+    L.marker([c[1], c[0]], { interactive: false, icon: L.divIcon({ className: 'dist-label', html: `<span>${esc(s.name)}</span><b>${fmt(s.n)}</b>`, iconSize: [110, 34], iconAnchor: [55, 17] }) }).addTo(state.districtLayer);
+  });
+}
+
+function renderDistrictTable() {
+  const box = $('#districtTable');
+  if (!box) return;
+  const stats = districtStats().sort((a, b) => b.n - a.n);
+  if (!stats.length) { box.innerHTML = `<p class="hint">${T('noDistricts')}</p>`; return; }
+  const max = Math.max(1, ...stats.map(s => s.n));
+  box.innerHTML = `<div class="dt-head"><span>${T('district')}</span><span>${T('count')}</span><span>/ km²</span></div>` + stats.map((s, i) => `
+    <div class="dt-row" data-i="${i}"><span class="dt-name">${esc(s.name)}<i style="width:${s.n / max * 100}%"></i></span><span>${fmt(s.n)}</span><span>${fmtNum(s.dens)}</span></div>`).join('');
+  box.querySelectorAll('.dt-row').forEach(r => r.addEventListener('click', () => {
+    const s = stats[r.dataset.i];
+    if (state.mode !== 'district') setMode('district');
+    map.fitBounds(L.geoJSON(s.f).getBounds(), { padding: [40, 40] });
+  }));
+}
+
+// ---------------------------------------------------------------- Couverture du territoire
+function runCoverage() {
+  if (!state.boundaryOuter) return;
+  const cat = $('#covCat').value, dist = Number($('#covDist').value);
+  const pts = state.features[cat].map(f => f.geometry.coordinates);
+  if (!pts.length) return;
+  clearCoverage(false);
+  const cell = 0.25; // km
+  const grid = turf.squareGrid(turf.bbox(state.boundaryOuter), cell, { units: 'kilometers', mask: state.boundaryOuter });
+  const kx = 111.32 * Math.cos(33.57 * Math.PI / 180), ky = 110.57; // km par degré
+  let covered = 0, total = 0, worst = 0;
+  const ds = [];
+  for (const c of grid.features) {
+    const [x0, y0, x1, y1] = turf.bbox(c);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    let best = Infinity;
+    for (const [px, py] of pts) {
+      const dx = (px - cx) * kx, dy = (py - cy) * ky, d = dx * dx + dy * dy;
+      if (d < best) best = d;
+    }
+    const d = Math.sqrt(best) * 1000;
+    c.properties.d = d;
+    total++; ds.push(d);
+    if (d <= dist) covered++; else worst = Math.max(worst, d);
+  }
+  ds.sort((a, b) => a - b);
+  const area = total * cell * cell;
+  state.coverage = { cat, dist };
+  state.coverageLayer = L.geoJSON(grid, {
+    style: f => f.properties.d <= dist
+      ? { stroke: false, fillColor: '#22c55e', fillOpacity: 0.22 }
+      : { stroke: false, fillColor: '#ef4444', fillOpacity: Math.min(0.75, 0.3 + (f.properties.d - dist) / 4000) },
+    onEachFeature: (f, l) => l.bindTooltip(`${T('nearestAt')} ${fmtDist(f.properties.d)}`, { sticky: true, className: 'measure-tip' }),
+  }).addTo(map);
+  state.coverageLayer.bringToBack();
+  const pct = covered / total * 100;
+  $('#covResult').innerHTML = `
+    <div class="cov-kpis">
+      <div><b>${pct.toLocaleString(LOCALE(), { maximumFractionDigits: 1 })} %</b><span>${T('covered')}</span></div>
+      <div><b>${fmtNum((total - covered) * cell * cell)} km²</b><span>${T('notCovered')}</span></div>
+      <div><b>${fmtDist(ds[Math.floor(ds.length / 2)])}</b><span>${T('median')}</span></div>
+      <div><b>${fmtDist(ds[ds.length - 1])}</b><span>${T('max')}</span></div>
+    </div>
+    <div class="cov-bar"><i style="width:${pct}%"></i></div>
+    <p class="hint">${T('covNote')(CATEGORIES[cat].label.toLowerCase(), fmtDist(dist), fmtNum(area))}</p>`;
+  renderLegend();
+}
+function clearCoverage(redraw = true) {
+  if (state.coverageLayer) { map.removeLayer(state.coverageLayer); state.coverageLayer = null; }
+  state.coverage = null;
+  if (redraw) { $('#covResult').innerHTML = ''; renderLegend(); }
+}
+
+// ---------------------------------------------------------------- Comparaison OSM / satellite
+function toggleCompare() {
+  if (state.compare) {
+    map.removeLayer(state.compare.layer);
+    state.compare.el.remove();
+    map.off('move', state.compare.update);
+    state.compare = null;
+    $('#compareBtn').classList.remove('on');
+    return;
+  }
+  if (!map.getPane('compare')) { map.createPane('compare'); map.getPane('compare').style.zIndex = 250; }
+  const layer = L.tileLayer(`${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, { pane: 'compare', maxZoom: 19, attribution: 'Imagerie © Esri, Maxar' }).addTo(map);
+  const el = document.createElement('div');
+  el.className = 'swipe';
+  el.innerHTML = `<input type="range" min="0" max="1" step="0.001" value="0.5" aria-label="Curseur de comparaison"><span class="swipe-line"></span><span class="swipe-tag l">${BASEMAPS[state.basemap].label}</span><span class="swipe-tag r">Satellite</span>`;
+  map.getContainer().appendChild(el);
+  const range = el.querySelector('input');
+  L.DomEvent.disableClickPropagation(el);
+  const update = () => {
+    const size = map.getSize(), x = size.x * Number(range.value);
+    const nw = map.containerPointToLayerPoint([0, 0]), se = map.containerPointToLayerPoint(size);
+    layer.getContainer().style.clip = `rect(${nw.y}px, ${se.x}px, ${se.y}px, ${nw.x + x}px)`;
+    el.querySelector('.swipe-line').style.left = `${x}px`;
+  };
+  range.addEventListener('input', update);
+  map.on('move', update);
+  layer.on('load', update);
+  state.compare = { layer, el, update };
+  update();
+  $('#compareBtn').classList.add('on');
+}
+
+// ---------------------------------------------------------------- Impression / PDF
+function printMap() {
+  const d = new Date().toLocaleDateString(LOCALE(), { day: 'numeric', month: 'long', year: 'numeric' });
+  const modeLbl = { points: T('points'), heat: T('heatmap'), hex: T('hexagons'), district: T('districtsShort') }[state.mode];
+  $('#printSub').textContent = ` — ${modeLbl} · ${[...state.active].map(k => CATEGORIES[k].label).join(', ')} · ${d}`;
+  document.body.classList.add('printing');
+  map.invalidateSize();
+  setTimeout(() => { window.print(); }, 600);
+}
+window.addEventListener('afterprint', () => { document.body.classList.remove('printing'); map.invalidateSize(); });
+
+// ---------------------------------------------------------------- Méthodologie
+function openAbout() {
+  const total = state.all.length;
+  $('#aboutBody').innerHTML = T('about')(fmt(total), state.updated ? new Date(state.updated).toLocaleDateString(LOCALE()) : '—', state.districts ? state.districts.features.length : 0);
+  $('#about').hidden = false;
+}
+
+// ---------------------------------------------------------------- Langues
+const LOCALE = () => ({ fr: 'fr-FR', en: 'en-GB', ar: 'ar-MA' }[state.lang] || 'fr-FR');
+const CAT_I18N = {
+  en: { hospital: ['Hospitals', 'Hospital'], clinic: ['Clinics', 'Clinic'], pharmacy: ['Pharmacies', 'Pharmacy'], school: ['Schools', 'School'], university: ['Universities', 'University'] },
+  ar: { hospital: ['المستشفيات', 'مستشفى'], clinic: ['المصحات', 'مصحة'], pharmacy: ['الصيدليات', 'صيدلية'], school: ['المدارس', 'مدرسة'], university: ['الجامعات', 'جامعة'] },
+  fr: { hospital: ['Hôpitaux', 'Hôpital'], clinic: ['Cliniques', 'Clinique'], pharmacy: ['Pharmacies', 'Pharmacie'], school: ['Écoles', 'École'], university: ['Universités', 'Université'] },
+};
+const I18N = {
+  fr: {
+    title: 'Géoportail Casablanca', subtitle: 'Équipements de santé & d\'éducation', kFacilities: 'équipements', kVisible: 'dans la vue', kDensity: 'par km² (vue)',
+    tabLayers: 'Couches', tabAnalysis: 'Analyse', tabData: 'Données', search: 'Rechercher un équipement…', themes: 'Thématiques', representation: 'Représentation', basemap: 'Fond de carte', tools: 'Outils',
+    points: 'Points', heatmap: 'Heatmap', hexagons: 'Hexagones', districtsShort: 'Arrond.', proximity: 'Proximité', measure: 'Mesure', zoneFree: 'Zone libre', zoneCircle: 'Zone cercle', route: 'Itinéraire',
+    coverage: 'Couverture du territoire', coverageHint: 'Part de la commune située à moins d\'une distance donnée (à vol d\'oiseau) de l\'équipement le plus proche.', theme: 'Thématique', threshold: 'Seuil', computeCoverage: 'Calculer la couverture', clear: 'Effacer',
+    distribution: 'Répartition', districts: 'Par arrondissement', mapExport: 'Carte', printPdf: 'Imprimer / PDF', compare: 'Comparer OSM / satellite', method: 'Méthodologie', language: 'Langue', export: 'Export', copyLink: 'Copier le lien',
+    legend: 'Légende', heatLegend: 'Densité (heatmap)', hexLegend: 'Équipements / cellule', districtLegend: 'Équipements / km²', low: 'faible', high: 'forte', facilities: 'équipements', district: 'Arrondissement', count: 'Nombre',
+    noDistricts: 'Limites des arrondissements indisponibles', covered: 'du territoire couvert', notCovered: 'non couverts', median: 'distance médiane', max: 'point le plus éloigné', nearestAt: 'Équipement le plus proche à',
+    covNote: (c, d, a) => `Grille de 250 m sur ${a} km². Zones rouges : à plus de ${d} de ${c}. Distance à vol d'oiseau.`, chooseTool: 'Choisissez un outil puis cliquez sur la carte.', cellSize: 'Taille des cellules',
+    about: (n, d, k) => `<h2>Méthodologie</h2>
+      <p><b>Objectif.</b> Visualiser et analyser l'offre d'équipements de santé et d'éducation de la commune de Casablanca.</p>
+      <p><b>Données.</b> ${n} équipements extraits d'OpenStreetMap via l'API Overpass (balises <code>amenity</code> : hospital, clinic, doctors, pharmacy, school, university, college), instantané du ${d}. Limite communale et ${k} arrondissements : relations administratives OSM (Nominatim). Les points hors commune sont exclus.</p>
+      <p><b>Traitements.</b> Densité par grille hexagonale et heatmap ; densité par arrondissement (équipements / km², classes par quantiles) ; proximité et couverture par distance euclidienne (grille de 250 m) ; zones d'étude par intersection point-polygone (Turf.js).</p>
+      <p><b>Itinéraires.</b> Moteur OSRM sur le graphe routier OSM (serveurs FOSSGIS), profils voiture, vélo et piéton.</p>
+      <p><b>Limites.</b> La complétude d'OpenStreetMap varie selon les quartiers ; certaines catégories (cabinets médicaux, écoles privées) peuvent être sous-représentées. Les distances de couverture sont à vol d'oiseau, pas des temps de trajet.</p>
+      <p><b>Technologies.</b> Leaflet, Turf.js, Leaflet.markercluster, Leaflet.heat, Leaflet.draw, OSRM. Code source : <a href="https://github.com/Geogueddari/geoportail-casablanca" target="_blank" rel="noopener">GitHub</a>.</p>
+      <p class="hint">Réalisation : Abdeljabbar Elgaddari — développeur full-stack &amp; SIG web.</p>`,
+  },
+  en: {
+    title: 'Casablanca Geoportal', subtitle: 'Health & education facilities', kFacilities: 'facilities', kVisible: 'in view', kDensity: 'per km² (view)',
+    tabLayers: 'Layers', tabAnalysis: 'Analysis', tabData: 'Data', search: 'Search a facility…', themes: 'Themes', representation: 'Display', basemap: 'Basemap', tools: 'Tools',
+    points: 'Points', heatmap: 'Heatmap', hexagons: 'Hexagons', districtsShort: 'Districts', proximity: 'Proximity', measure: 'Measure', zoneFree: 'Free zone', zoneCircle: 'Circle zone', route: 'Directions',
+    coverage: 'Territory coverage', coverageHint: 'Share of the municipality within a given straight-line distance of the nearest facility.', theme: 'Theme', threshold: 'Threshold', computeCoverage: 'Compute coverage', clear: 'Clear',
+    distribution: 'Distribution', districts: 'By district', mapExport: 'Map', printPdf: 'Print / PDF', compare: 'Compare OSM / satellite', method: 'Methodology', language: 'Language', export: 'Export', copyLink: 'Copy link',
+    legend: 'Legend', heatLegend: 'Density (heatmap)', hexLegend: 'Facilities / cell', districtLegend: 'Facilities / km²', low: 'low', high: 'high', facilities: 'facilities', district: 'District', count: 'Count',
+    noDistricts: 'District boundaries unavailable', covered: 'of territory covered', notCovered: 'not covered', median: 'median distance', max: 'farthest point', nearestAt: 'Nearest facility at',
+    covNote: (c, d, a) => `250 m grid over ${a} km². Red areas: more than ${d} from ${c}. Straight-line distance.`, chooseTool: 'Pick a tool, then click on the map.', cellSize: 'Cell size',
+    about: (n, d, k) => `<h2>Methodology</h2>
+      <p><b>Goal.</b> Visualise and analyse health and education facilities in the municipality of Casablanca.</p>
+      <p><b>Data.</b> ${n} facilities from OpenStreetMap via the Overpass API (<code>amenity</code> tags), snapshot of ${d}. Municipal boundary and ${k} districts from OSM administrative relations. Points outside the municipality are excluded.</p>
+      <p><b>Processing.</b> Hexagonal and heatmap density; density per district (quantile classes); proximity and coverage by Euclidean distance (250 m grid); study areas by point-in-polygon (Turf.js).</p>
+      <p><b>Routing.</b> OSRM on the OSM road graph (FOSSGIS servers), car, bike and foot profiles.</p>
+      <p><b>Limits.</b> OSM completeness varies by neighbourhood. Coverage distances are straight-line, not travel times.</p>
+      <p><b>Stack.</b> Leaflet, Turf.js, markercluster, heat, draw, OSRM. Source: <a href="https://github.com/Geogueddari/geoportail-casablanca" target="_blank" rel="noopener">GitHub</a>.</p>
+      <p class="hint">Built by Abdeljabbar Elgaddari — full-stack &amp; web GIS developer.</p>`,
+  },
+  ar: {
+    title: 'البوابة الجغرافية للدار البيضاء', subtitle: 'المرافق الصحية والتعليمية', kFacilities: 'مرفق', kVisible: 'في العرض', kDensity: 'لكل كم² (العرض)',
+    tabLayers: 'الطبقات', tabAnalysis: 'التحليل', tabData: 'البيانات', search: 'ابحث عن مرفق…', themes: 'المواضيع', representation: 'طريقة العرض', basemap: 'الخريطة الأساسية', tools: 'الأدوات',
+    points: 'نقاط', heatmap: 'خريطة حرارية', hexagons: 'سداسيات', districtsShort: 'المقاطعات', proximity: 'القرب', measure: 'القياس', zoneFree: 'منطقة حرة', zoneCircle: 'منطقة دائرية', route: 'المسار',
+    coverage: 'تغطية المجال', coverageHint: 'نسبة مساحة الجماعة الواقعة على مسافة معينة (خط مستقيم) من أقرب مرفق.', theme: 'الموضوع', threshold: 'العتبة', computeCoverage: 'حساب التغطية', clear: 'مسح',
+    distribution: 'التوزيع', districts: 'حسب المقاطعة', mapExport: 'الخريطة', printPdf: 'طباعة / PDF', compare: 'مقارنة OSM / قمر صناعي', method: 'المنهجية', language: 'اللغة', export: 'تصدير', copyLink: 'نسخ الرابط',
+    legend: 'مفتاح الخريطة', heatLegend: 'الكثافة', hexLegend: 'مرافق / خلية', districtLegend: 'مرافق / كم²', low: 'منخفضة', high: 'مرتفعة', facilities: 'مرفق', district: 'المقاطعة', count: 'العدد',
+    noDistricts: 'حدود المقاطعات غير متوفرة', covered: 'من المجال مغطى', notCovered: 'غير مغطاة', median: 'المسافة الوسيطة', max: 'أبعد نقطة', nearestAt: 'أقرب مرفق على بعد',
+    covNote: (c, d, a) => `شبكة 250 م على ${a} كم². المناطق الحمراء: أبعد من ${d} عن ${c}. مسافة بخط مستقيم.`, chooseTool: 'اختر أداة ثم انقر على الخريطة.', cellSize: 'حجم الخلايا',
+    about: (n, d, k) => `<h2>المنهجية</h2>
+      <p><b>الهدف.</b> عرض وتحليل المرافق الصحية والتعليمية بجماعة الدار البيضاء.</p>
+      <p><b>البيانات.</b> ${n} مرفقًا من OpenStreetMap عبر واجهة Overpass، نسخة بتاريخ ${d}. حدود الجماعة و${k} مقاطعة من العلاقات الإدارية لـ OSM.</p>
+      <p><b>المعالجة.</b> كثافة سداسية وحرارية، كثافة حسب المقاطعة، القرب والتغطية بالمسافة الإقليدية، مناطق الدراسة (Turf.js).</p>
+      <p><b>المسارات.</b> محرك OSRM على شبكة طرق OSM.</p>
+      <p><b>الحدود.</b> اكتمال بيانات OSM يختلف حسب الأحياء، ومسافات التغطية بخط مستقيم.</p>
+      <p class="hint">إنجاز: عبد الجبار الكداري — مطور ويب ونظم معلومات جغرافية.</p>`,
+  },
+};
+const T = k => (I18N[state.lang] && I18N[state.lang][k]) ?? I18N.fr[k] ?? k;
+
+const I18N_BIND = [
+  ['.brand h1', 'title'], ['.brand p', 'subtitle'],
+  ['#kpiTotal + .kpi-lbl', 'kFacilities'], ['#kpiVisible + .kpi-lbl', 'kVisible'], ['#kpiDensity + .kpi-lbl', 'kDensity'],
+  ['.tab[data-tab=layers]', 'tabLayers'], ['.tab[data-tab=analysis]', 'tabAnalysis'], ['.tab[data-tab=data]', 'tabData'],
+  ['#viewMode [data-mode=points]', 'points'], ['#viewMode [data-mode=heat]', 'heatmap'], ['#viewMode [data-mode=hex]', 'hexagons'], ['#viewMode [data-mode=district]', 'districtsShort'],
+  ['#pane-layers h2:nth-of-type(1)', 'themes'], ['#pane-layers h2:nth-of-type(2)', 'representation'], ['#pane-layers h2:nth-of-type(3)', 'basemap'], ['#pane-analysis h2:nth-of-type(1)', 'tools'],
+  ['#permalink', 'copyLink'],
+];
+const TOOL_KEYS = { proximity: 'proximity', measure: 'measure', polygon: 'zoneFree', circle: 'zoneCircle', route: 'route' };
+
+function applyLang(lang) {
+  state.lang = I18N[lang] ? lang : 'fr';
+  try { localStorage.setItem('gp-lang', state.lang); } catch { /* ignore */ }
+  document.documentElement.lang = state.lang;
+  const rtl = state.lang === 'ar';
+  $('#panel').dir = rtl ? 'rtl' : 'ltr';
+  $('#about').dir = rtl ? 'rtl' : 'ltr';
+  for (const [k, [pl, one]] of Object.entries(CAT_I18N[state.lang])) { CATEGORIES[k].label = pl; CATEGORIES[k].one = one; }
+  for (const [sel, key] of I18N_BIND) { const el = document.querySelector(sel); if (el) el.textContent = T(key); }
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = T(el.dataset.i18n); });
+  document.querySelectorAll('.tool').forEach(b => { const t = b.querySelector('.ti'); b.textContent = ''; b.append(t, T(TOOL_KEYS[b.dataset.tool])); });
+  $('#search').placeholder = T('search');
+  if (!state.tool) $('#toolHint').textContent = T('chooseTool');
+  document.querySelectorAll('#langSwitch button').forEach(b => b.classList.toggle('on', b.dataset.lang === state.lang));
+  $('#covCat').innerHTML = Object.entries(CATEGORIES).map(([k, c]) => `<option value="${k}">${c.label}</option>`).join('');
+  $('#covCat').value = state.coverage?.cat || 'pharmacy';
+  if (state.ready) { renderLayerList(); renderStats(); renderLegend(); updateKpis(); if (state.mode === 'district') renderMode(); }
+}
+
+function setupExtras() {
+  $('#covDist').addEventListener('input', e => { $('#covDistVal').textContent = fmtDist(+e.target.value); });
+  $('#covRun').addEventListener('click', runCoverage);
+  $('#covClear').addEventListener('click', () => clearCoverage());
+  $('#compareBtn').addEventListener('click', toggleCompare);
+  $('#printMap').addEventListener('click', printMap);
+  $('#aboutBtn').addEventListener('click', openAbout);
+  $('#aboutClose').addEventListener('click', () => { $('#about').hidden = true; });
+  $('#about').addEventListener('click', e => { if (e.target.id === 'about') $('#about').hidden = true; });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#about').hidden = true; });
+  document.querySelectorAll('#langSwitch button').forEach(b => b.addEventListener('click', () => applyLang(b.dataset.lang)));
+}
+
 // ---------------------------------------------------------------- Démarrage
 async function init() {
   readHash();
@@ -694,6 +975,8 @@ async function init() {
   setupUi();
   document.querySelectorAll('#viewMode button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
   await loadBoundary();
+  await loadDistricts();
+  setupExtras();
   setupRouting();
   try {
     const elements = await loadData();
@@ -705,6 +988,7 @@ async function init() {
     renderStats();
     setupSearch();
     state.ready = true;
+    applyLang(state.lang);
     renderMode();
     $('#source').textContent = `© contributeurs OpenStreetMap (ODbL), via l'API Overpass${state.updated ? ` – instantané du ${new Date(state.updated).toLocaleDateString('fr-FR')}` : ' – données en direct'}.`;
     $('#loader').classList.add('hidden');

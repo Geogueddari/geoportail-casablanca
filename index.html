@@ -5,12 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Géoportail des équipements – Casablanca</title>
   <meta name="description" content="Géoportail interactif des équipements de santé et d'éducation de Casablanca : couches, heatmap, densité hexagonale, analyse de proximité, zone d'étude, mesure et export.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Géoportail des équipements de Casablanca">
+  <meta property="og:description" content="1 099 équipements de santé et d'éducation : heatmap, densité hexagonale, couverture du territoire, itinéraires, statistiques par arrondissement.">
+  <meta property="og:image" content="https://geogueddari.github.io/geoportail-casablanca/og-image.png">
+  <meta property="og:url" content="https://geogueddari.github.io/geoportail-casablanca/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#0b1020">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%234f8cff'/%3E%3Cpath fill='white' d='M12 4a5 5 0 0 0-5 5c0 3.7 5 9.3 5 9.3s5-5.6 5-9.3a5 5 0 0 0-5-5Zm0 6.8A1.8 1.8 0 1 1 12 7.2a1.8 1.8 0 0 1 0 3.6Z'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.css">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <div id="map" aria-label="Carte interactive"></div>
@@ -59,8 +67,9 @@
           <button data-mode="points" class="on">Points</button>
           <button data-mode="heat">Heatmap</button>
           <button data-mode="hex">Hexagones</button>
+          <button data-mode="district">Arrond.</button>
         </div>
-        <label class="slider-row" id="hexSizeRow" hidden>Taille des cellules
+        <label class="slider-row" id="hexSizeRow" hidden><span data-i18n="cellSize">Taille des cellules</span>
           <input id="hexSize" type="range" min="300" max="1500" step="100" value="700"><output id="hexSizeVal">700 m</output>
         </label>
 
@@ -118,12 +127,27 @@
           <p class="measure-val" id="measureVal">0 m</p>
           <p class="hint">Cliquez pour ajouter des sommets, double-clic pour terminer.</p>
         </div>
+        <h2 data-i18n="coverage">Couverture du territoire</h2>
+        <div class="card">
+          <p class="hint" style="margin-top:0" data-i18n="coverageHint">Part de la commune située à moins d'une distance donnée (à vol d'oiseau) de l'équipement le plus proche.</p>
+          <label class="field"><span data-i18n="theme">Thématique</span>
+            <select id="covCat"></select></label>
+          <label class="slider-row"><span data-i18n="threshold">Seuil</span> <input id="covDist" type="range" min="250" max="3000" step="250" value="1000"><output id="covDistVal">1 000 m</output></label>
+          <div class="btn-row" style="margin-top:12px">
+            <button class="btn sm" id="covRun" data-i18n="computeCoverage">Calculer la couverture</button>
+            <button class="btn ghost sm" id="covClear" data-i18n="clear">Effacer</button>
+          </div>
+          <div id="covResult"></div>
+        </div>
       </section>
 
       <!-- DONNÉES -->
       <section class="pane" id="pane-data">
-        <h2>Répartition</h2>
+        <h2 data-i18n="distribution">Répartition</h2>
         <div id="stats" class="bars"></div>
+
+        <h2 data-i18n="districts">Par arrondissement</h2>
+        <div id="districtTable" class="dtable"><p class="hint">Chargement…</p></div>
 
         <h2>Export</h2>
         <div class="btn-row">
@@ -132,6 +156,20 @@
           <button class="btn ghost" id="permalink">Copier le lien</button>
         </div>
         <p class="hint">L'export porte sur les thématiques actives (et sur la zone d'étude si elle est dessinée).</p>
+
+        <h2 data-i18n="mapExport">Carte</h2>
+        <div class="btn-row">
+          <button class="btn" id="printMap" data-i18n="printPdf">Imprimer / PDF</button>
+          <button class="btn ghost" id="compareBtn" data-i18n="compare">Comparer OSM / satellite</button>
+          <button class="btn ghost" id="aboutBtn" data-i18n="method">Méthodologie</button>
+        </div>
+
+        <h2 data-i18n="language">Langue</h2>
+        <div class="segmented" id="langSwitch">
+          <button data-lang="fr" class="on">Français</button>
+          <button data-lang="en">English</button>
+          <button data-lang="ar">العربية</button>
+        </div>
 
         <h2>Source</h2>
         <p class="source" id="source">© contributeurs OpenStreetMap (ODbL), via l'API Overpass.</p>
@@ -187,6 +225,20 @@
   <div class="legend glass" id="legend"></div>
   <div class="coords glass mono" id="coords">33.57300° N, 7.59000° O</div>
 
+  <!-- Méthodologie -->
+  <div id="about" class="modal" hidden>
+    <div class="modal-card glass" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+      <button class="icon-btn modal-close" id="aboutClose" aria-label="Fermer">×</button>
+      <div class="about-body" id="aboutBody"></div>
+    </div>
+  </div>
+
+  <!-- En-tête d'impression -->
+  <div class="print-head">
+    <div><b>Équipements de santé et d'éducation – Casablanca</b><span id="printSub"></span></div>
+    <div class="print-src">Source : © contributeurs OpenStreetMap (ODbL) · Réalisation : Abdeljabbar Elgaddari</div>
+  </div>
+
   <!-- Chargement -->
   <div id="loader" class="loader">
     <div class="loader-card glass">
@@ -204,6 +256,6 @@
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
   <script src="https://unpkg.com/leaflet-draw@1.0.4/dist/leaflet.draw.js"></script>
   <script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

@@ -19,12 +19,20 @@ Carte web interactive des équipements de santé et d'éducation de Casablanca (
 - **Géolocalisation** de l'utilisateur avec analyse de proximité automatique.
 - Indicateurs en direct : total, équipements dans la vue, densité dans la vue.
 
+**Aide à la décision**
+- **Couverture du territoire** : pour une thématique et un seuil (250 m à 3 km), grille de 250 m sur la commune → part du territoire couverte, km² non couverts, distance médiane et point le plus éloigné ; zones mal desservies en rouge.
+- **Statistiques par arrondissement** (16 arrondissements, limites OSM) : carte choroplèthe de la densité (équipements / km², classes par quantiles) et classement cliquable.
+
 **Données**
 - Recherche par nom (insensible aux accents) avec zoom et fiche détaillée (adresse, téléphone, horaires, itinéraire, lien OSM).
 - Export **GeoJSON** et **CSV** (filtrés par thématiques actives et zone d'étude).
 - **Permalien** : la vue (zoom, centre, couches, représentation, fond) est encodée dans l'URL.
 - Données OpenStreetMap en direct (Overpass API, bascule automatique entre trois serveurs) ou instantané local `data/equipements.json`.
-- Interface responsive (panneau en tiroir sur mobile).
+- **Impression / PDF** en A4 paysage avec titre, légende, échelle et sources.
+- **Comparaison** par curseur entre le fond de carte et l'imagerie satellite.
+- **Méthodologie** intégrée (sources, traitements, limites) et aperçu de partage (Open Graph).
+- Interface **trilingue** français / anglais / arabe (mise en page de droite à gauche pour l'arabe).
+- Interface responsive (panneau en tiroir sur mobile, barre d'icônes quand le panneau est replié).
 
 ## Stack
 
